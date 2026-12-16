@@ -7,7 +7,7 @@ from flask import Flask
 from threading import Thread
 from datetime import datetime, timedelta
 
-# 1. Flask server to keep bot alive on Render 24/7
+# 1. Flask server to keep bot alive 24/7
 app = Flask('')
 
 @app.route('/')
@@ -27,37 +27,43 @@ intents = discord.Intents.default()
 intents.message_content = True
 intents.guilds = True
 intents.members = True
-intents.voice_states = True  # <--- Yeh add karna zaroori hai VC Role ke liye!
+intents.voice_states = True
 
-bot = commands.Bot(command_prefix="&", intents=intents, case_insensitive=True)
+class MyBot(commands.Bot):
+    async def setup_hook(self):
+        cogs_dir = "./cogs"
+        if not os.path.exists(cogs_dir):
+            print("❌ './cogs' folder not found!")
+            return
+
+        cog_files = os.listdir(cogs_dir)
+        print("📁 Cogs directory files:", cog_files)
+
+        for filename in sorted(cog_files):
+            if filename.endswith(".py") and not filename.startswith("_"):
+                cog_name = f"cogs.{filename[:-3]}"
+                try:
+                    await self.load_extension(cog_name)
+                    print(f"✅ Automatically Loaded Cog: {cog_name}")
+                except Exception as e:
+                    print(f"❌ Failed to load Cog {cog_name}: {e}")
+
+bot = MyBot(command_prefix="&", intents=intents, case_insensitive=True)
 
 # Default help command ko remove karte hain
 bot.remove_command('help')
 
 @bot.event
 async def on_ready():
-    print(f'-----------------------------------')
-    print(f'Logged in as: {bot.user.name} (ID: {bot.user.id})')
-    print(f'Moonlight Heaven Bot is 100% Online!')
-    print(f'-----------------------------------')
-
-# AUTOMATIC COG LOADER
-async def setup_hook():
-    for filename in os.listdir("./cogs"):
-        if filename.endswith(".py"):
-            cog_name = f"cogs.{filename[:-3]}"
-            try:
-                await bot.load_extension(cog_name)
-                print(f"✅ Automatically Loaded Cog: {cog_name}")
-            except Exception as e:
-                print(f"❌ Failed to load Cog {cog_name}: {e}")
-
-bot.setup_hook = setup_hook
+    print("-----------------------------------")
+    print(f"Logged in as: {bot.user.name} (ID: {bot.user.id})")
+    print("Moonlight Heaven Bot is 100% Online!")
+    print("-----------------------------------")
 
 # 3. Main Execution
 if __name__ == "__main__":
     keep_alive()
-    
+
     TOKEN = os.getenv("TOKEN")
     if not TOKEN:
         raise ValueError("TOKEN environment variable is missing!")
