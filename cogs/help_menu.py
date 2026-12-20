@@ -1,13 +1,27 @@
 import inspect
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 DEFAULT_AVATAR = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500&auto=format&fit=crop&q=60"
 VANITY_INVITE_URL = "https://discord.gg/loveheaven"
 BOT_CREDIT = "Mr Zeus"
-ACCENT_COLOR = 0x3498DB
+ACCENT_COLOR = 0xFFFFFF
 COMMANDS_PER_PAGE = 18
 MAX_TEXT_LEN = 3400
+
+ADMIN_ONLY_MSG = "You need Administrator permission to view this command."
+NOT_OWNER_MSG = "Only the user who requested this help menu can use it."
+
+ADMIN_CATEGORIES = {
+    "antinuke",
+    "automod",
+    "clone",
+    "jail",
+    "logging",
+    "moderation",
+    "permit",
+}
 
 CATEGORY_DESCRIPTIONS = {
     "antinuke": "Protect your server from nukers, rogue bots and mass actions",
@@ -19,7 +33,9 @@ CATEGORY_DESCRIPTIONS = {
     "information": "Server stats, user info, bot metrics, and lookup commands.",
     "jail": "Isolate rule-breakers safely and restore their access cleanly.",
     "leveling": "XP tracking, rank cards, and activity reward controls.",
+    "logging": "Server audit logs, message logs, and moderation trails.",
     "moderation": "Ban, kick, mute, warn, and day-to-day staff moderation commands.",
+    "permit": "Permission overrides and access control tools.",
     "supporttickets": "Ticket creation, panel setup, and support workflow commands.",
     "tickets": "Ticket creation, panel setup, and support workflow commands.",
     "utility": "Everyday helper tools, configuration options, and quick utilities.",
@@ -42,7 +58,9 @@ EMOJI_MAP = {
     "information": "📊",
     "jail": "⛓️",
     "leveling": "⭐",
+    "logging": "📜",
     "moderation": "🛡️",
+    "permit": "👑",
     "supporttickets": "🎫",
     "tickets": "🎫",
     "utility": "⚙️",
@@ -58,8 +76,28 @@ HAS_COMPONENTS_V2 = (
 )
 
 
+def is_admin_member(member: discord.abc.User | None) -> bool:
+    if not isinstance(member, discord.Member):
+        return False
+    perms = member.guild_permissions
+    return bool(perms.administrator or perms.manage_guild)
+
+
+def is_admin_category(cog_name: str) -> bool:
+    return cog_name.lower() in ADMIN_CATEGORIES
+
+
+def is_admin_command(cmd: commands.Command) -> bool:
+    if cmd.cog_name and is_admin_category(cmd.cog_name):
+        return True
+    for check in getattr(cmd, "checks", ()):
+        name = getattr(check, "__qualname__", "").lower()
+        if "admin" in name or "guild_permissions" in name:
+            return True
+    return False
+
+
 def get_bot_dp(bot, guild=None) -> str:
-    """Sirf system/bot ki DP return karta hai."""
     user = getattr(bot, "user", None)
     if user and getattr(user, "display_avatar", None):
         return user.display_avatar.url
@@ -96,23 +134,33 @@ async def get_current_prefix(bot, guild=None) -> str:
     return ","
 
 
-def count_bot_commands(bot) -> int:
-    return sum(1 for cmd in bot.walk_commands() if not cmd.hidden)
-
-
 def format_cog_name(cog_name: str) -> str:
     return "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
 
 
-def get_active_cogs(bot) -> list[str]:
-    """Active cogs ko A-Z sort karke return karta hai."""
+def get_active_cogs(bot, member: discord.abc.User | None = None) -> list[str]:
+    can_view_admin = is_admin_member(member)
     active = []
     for cog_name, cog in bot.cogs.items():
         if cog_name.lower() in ("helpcog", "help"):
             continue
+        if is_admin_category(cog_name) and not can_view_admin:
+            continue
         if cog and any(not cmd.hidden for cmd in cog.get_commands()):
             active.append(cog_name)
     return sorted(active, key=lambda name: format_cog_name(name).lower())
+
+
+def count_visible_commands(bot, member: discord.abc.User | None = None) -> int:
+    can_view_admin = is_admin_member(member)
+    total = 0
+    for cmd in bot.walk_commands():
+        if cmd.hidden:
+            continue
+        if not can_view_admin and is_admin_command(cmd):
+            continue
+        total += 1
+    return total
 
 
 def get_category_description(cog_name: str, display_name: str) -> str:
@@ -130,8 +178,8 @@ def get_command_description(cmd) -> str:
     return cmd.short_doc or cmd.help or "No description provided."
 
 
-def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
-    all_cogs = get_active_cogs(bot)
+def build_select_options(bot, member: discord.abc.User | None, cog_page: int = 0) -> list[discord.SelectOption]:
+    all_cogs = get_active_cogs(bot, member=member)
     per_page = 24
     start = cog_page * per_page
     chunk = all_cogs[start : start + per_page]
@@ -159,9 +207,9 @@ def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
     return options
 
 
-def get_home_body_text(bot, prefix: str) -> str:
-    cogs = get_active_cogs(bot)
-    commands_count = count_bot_commands(bot)
+def get_home_body_text(bot, prefix: str, member: discord.abc.User | None = None) -> str:
+    cogs = get_active_cogs(bot, member=member)
+    commands_count = count_visible_commands(bot, member=member)
 
     module_lines = []
     for cog_name in cogs[:25]:
@@ -182,7 +230,10 @@ def get_home_body_text(bot, prefix: str) -> str:
     )
 
 
-def build_category_pages(bot, cog_name: str) -> list[str]:
+def build_category_pages(bot, cog_name: str, member: discord.abc.User | None = None) -> list[str]:
+    if is_admin_category(cog_name) and not is_admin_member(member):
+        return [f"### 🔒 Locked\n{ADMIN_ONLY_MSG}"]
+
     cog = bot.get_cog(cog_name)
     display_name = format_cog_name(cog_name)
     emoji = EMOJI_MAP.get(cog_name.lower(), "🛡️")
@@ -246,17 +297,21 @@ def build_footer_text(requester_name: str, page: int, total_pages: int, prefix: 
 
 if HAS_COMPONENTS_V2:
     class V2CategorySelect(discord.ui.Select):
-        def __init__(self, parent_view, bot, cog_page: int):
+        def __init__(self, parent_view, bot, member: discord.abc.User | None, cog_page: int):
             self.parent_view = parent_view
             super().__init__(
                 placeholder="Select a category...",
                 min_values=1,
                 max_values=1,
-                options=build_select_options(bot, cog_page=cog_page),
+                options=build_select_options(bot, member=member, cog_page=cog_page),
             )
 
         async def callback(self, interaction: discord.Interaction):
-            self.parent_view.selected_value = self.values[0]
+            chosen = self.values[0]
+            if chosen != "__home__" and is_admin_category(chosen) and not is_admin_member(interaction.user):
+                return await interaction.response.send_message(ADMIN_ONLY_MSG, ephemeral=True)
+
+            self.parent_view.selected_value = chosen
             self.parent_view.page = 0
             self.parent_view.rebuild(interaction.guild)
             await interaction.response.edit_message(view=self.parent_view)
@@ -276,17 +331,14 @@ if HAS_COMPONENTS_V2:
 
         async def interaction_check(self, interaction: discord.Interaction) -> bool:
             if interaction.user.id != self.author.id:
-                await interaction.response.send_message(
-                    "Sirf jisne help mangi hai wahi is menu ko chala sakta hai.",
-                    ephemeral=True,
-                )
+                await interaction.response.send_message(NOT_OWNER_MSG, ephemeral=True)
                 return False
             return True
 
         def _pages_for_current(self) -> list[str]:
             if self.selected_value == "__home__":
-                return [get_home_body_text(self.bot, self.prefix)]
-            return build_category_pages(self.bot, self.selected_value)
+                return [get_home_body_text(self.bot, self.prefix, member=self.author)]
+            return build_category_pages(self.bot, self.selected_value, member=self.author)
 
         def rebuild(self, guild):
             self.clear_items()
@@ -345,7 +397,7 @@ if HAS_COMPONENTS_V2:
                 nav_row.add_item(last_btn)
                 children.append(nav_row)
 
-            children.append(discord.ui.ActionRow(V2CategorySelect(self, self.bot, self.cog_page)))
+            children.append(discord.ui.ActionRow(V2CategorySelect(self, self.bot, self.author, self.cog_page)))
 
             footer_row = discord.ui.ActionRow()
             footer_row.add_item(
@@ -363,6 +415,25 @@ class HelpCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
+    async def _handle_query(self, query: str, prefix: str, member: discord.abc.User | None) -> str | discord.Embed | None:
+        cleaned = query.strip().lower()
+        if cleaned in ADMIN_CATEGORIES and not is_admin_member(member):
+            return ADMIN_ONLY_MSG
+
+        cmd = self.bot.get_command(query.strip())
+        if cmd and not cmd.hidden:
+            if is_admin_command(cmd) and not is_admin_member(member):
+                return ADMIN_ONLY_MSG
+            embed = discord.Embed(
+                title=f"Command: {prefix}{cmd.qualified_name}",
+                description=get_command_description(cmd),
+                color=ACCENT_COLOR,
+            )
+            embed.add_field(name="Usage", value=f"`{prefix}{cmd.qualified_name} {cmd.signature}`", inline=False)
+            embed.set_footer(text=f"Requested by {getattr(member, 'display_name', 'User')} • {BOT_CREDIT}")
+            return embed
+        return None
+
     @commands.command(name="help")
     async def help_command(self, ctx, *, query: str | None = None):
         prefix = (
@@ -372,24 +443,45 @@ class HelpCog(commands.Cog):
         )
 
         if query:
-            cmd = self.bot.get_command(query.strip())
-            if cmd and not cmd.hidden:
-                embed = discord.Embed(
-                    title=f"Command: {prefix}{cmd.qualified_name}",
-                    description=get_command_description(cmd),
-                    color=ACCENT_COLOR,
-                )
-                embed.add_field(name="Usage", value=f"`{prefix}{cmd.qualified_name} {cmd.signature}`", inline=False)
-                embed.set_footer(text=f"Requested by {ctx.author.display_name} • {BOT_CREDIT}")
-                return await ctx.send(embed=embed)
+            result = await self._handle_query(query, prefix, ctx.author)
+            if isinstance(result, str):
+                return await ctx.reply(result, mention_author=False)
+            if isinstance(result, discord.Embed):
+                return await ctx.send(embed=result)
 
         if HAS_COMPONENTS_V2:
-            view = LoveHavenV2View(self.bot, ctx.guild, ctx.author, prefix)
+            view = LoveHeavenV2View(self.bot, ctx.guild, ctx.author, prefix)
             view.message = await ctx.send(view=view)
         else:
-            embed = discord.Embed(description=get_home_body_text(self.bot, prefix), color=ACCENT_COLOR)
+            embed = discord.Embed(
+                description=get_home_body_text(self.bot, prefix, member=ctx.author),
+                color=ACCENT_COLOR,
+            )
             embed.set_thumbnail(url=get_bot_dp(self.bot, ctx.guild))
             await ctx.send(embed=embed)
+
+    @app_commands.command(name="help", description="Open the Love Haven help menu")
+    async def help_slash(self, interaction: discord.Interaction, query: str | None = None):
+        prefix = await get_current_prefix(self.bot, interaction.guild)
+
+        if query:
+            result = await self._handle_query(query, prefix, interaction.user)
+            if isinstance(result, str):
+                return await interaction.response.send_message(result, ephemeral=True)
+            if isinstance(result, discord.Embed):
+                return await interaction.response.send_message(embed=result, ephemeral=True)
+
+        if HAS_COMPONENTS_V2:
+            view = LoveHeavenV2View(self.bot, interaction.guild, interaction.user, prefix)
+            await interaction.response.send_message(view=view, ephemeral=True)
+            view.message = await interaction.original_response()
+        else:
+            embed = discord.Embed(
+                description=get_home_body_text(self.bot, prefix, member=interaction.user),
+                color=ACCENT_COLOR,
+            )
+            embed.set_thumbnail(url=get_bot_dp(self.bot, interaction.guild))
+            await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
 async def setup(bot):
