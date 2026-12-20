@@ -310,8 +310,8 @@ def build_category_pages(bot, cog_name: str, member: discord.abc.User | None = N
 
 def build_footer_text(requester_name: str, page: int, total_pages: int, prefix: str) -> str:
     return (
-        f"Requested by **{requester_name}** | Page **{page + 1}/{total_pages}**\n"
-        f"Use `{prefix}help (command)` for details about a specific command."
+        f"Use `{prefix}help (command)` for details about a specific command.\n"
+        f"Requested by **{requester_name}** • Page **{page + 1}/{total_pages}**"
     )
 
 
@@ -421,16 +421,17 @@ if HAS_COMPONENTS_V2:
             children.append(discord.ui.Separator())
 
             footer_txt = build_footer_text(self.author.display_name, self.page, total_pages, self.prefix)
-            children.append(
-                discord.ui.Section(
-                    discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"),
-                    accessory=discord.ui.Button(
-                        label="Invite",
-                        style=discord.ButtonStyle.link,
-                        url=VANITY_INVITE_URL,
-                    ),
+            invite_btn = discord.ui.Button(label="Invite", style=discord.ButtonStyle.link, url=VANITY_INVITE_URL)
+            try:
+                children.append(
+                    discord.ui.Section(
+                        discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"),
+                        accessory=invite_btn,
+                    )
                 )
-            )
+            except TypeError:
+                children.append(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
+                children.append(discord.ui.ActionRow(invite_btn))
 
             self.add_item(discord.ui.Container(*children, accent_color=ACCENT_COLOR))
 
