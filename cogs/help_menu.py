@@ -366,13 +366,14 @@ if HAS_COMPONENTS_V2:
             total_pages = max(1, len(pages))
             self.page = max(0, min(self.page, total_pages - 1))
 
-            children = [
+            card = discord.ui.Container(
                 discord.ui.Section(
                     discord.ui.TextDisplay(pages[self.page]),
                     accessory=discord.ui.Thumbnail(media=get_bot_dp(self.bot, guild)),
                 ),
-                discord.ui.Separator(),
-            ]
+                accent_color=ACCENT_COLOR,
+            )
+            self.add_item(card)
 
             if self.selected_value != "__home__":
                 nav_row = discord.ui.ActionRow()
@@ -410,20 +411,14 @@ if HAS_COMPONENTS_V2:
                 del_btn.callback = go_del
                 next_btn.callback = go_next
                 last_btn.callback = go_last
-                nav_row.add_item(first_btn)
-                nav_row.add_item(prev_btn)
-                nav_row.add_item(del_btn)
-                nav_row.add_item(next_btn)
-                nav_row.add_item(last_btn)
-                children.append(nav_row)
+                for btn in (first_btn, prev_btn, del_btn, next_btn, last_btn):
+                    nav_row.add_item(btn)
+                self.add_item(nav_row)
 
-            children.append(discord.ui.ActionRow(V2CategorySelect(self, self.bot, self.author, self.cog_page)))
-            children.append(discord.ui.Separator())
+            self.add_item(discord.ui.ActionRow(V2CategorySelect(self, self.bot, self.author, self.cog_page)))
 
             footer_txt = build_footer_text(self.author.display_name, self.page, total_pages, self.prefix)
-            children.append(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
-
-            self.add_item(discord.ui.Container(*children, accent_color=ACCENT_COLOR))
+            self.add_item(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
 
 
 class HelpCog(commands.Cog):
