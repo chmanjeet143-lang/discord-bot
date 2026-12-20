@@ -32,12 +32,10 @@ def _norm(text: str | None) -> str:
 
 
 def has_current_tag(member: discord.Member, guild: discord.Guild, tag: str) -> bool:
-    """Strictly checks ONLY native Discord guild/clan tag metadata. No name fallback."""
     if member.bot:
         return False
 
     target = _norm(tag)
-
     for attr in ("primary_guild", "clan"):
         obj = getattr(member, attr, None)
         if obj is None:
@@ -48,50 +46,46 @@ def has_current_tag(member: discord.Member, guild: discord.Guild, tag: str) -> b
             if native_tag is None:
                 return True
             return _norm(native_tag) == target
-
     return False
 
 
 def build_tag_embed(member: discord.Member, added: bool) -> discord.Embed:
     template = TAG_ADDED_MESSAGE if added else TAG_REMOVED_MESSAGE
-    description = template.format(user=member.mention)
-
-    embed = discord.Embed(description=description, color=WHITE_COLOR)
-    avatar_url = member.display_avatar.url if member.display_avatar else None
-    if avatar_url:
-        embed.set_thumbnail(url=avatar_url)
+    embed = discord.Embed(description=template.format(user=member.mention), color=WHITE_COLOR)
+    if member.display_avatar:
+        embed.set_thumbnail(url=member.display_avatar.url)
     embed.set_footer(text="Moonlight Heaven • Developed By Zeus")
     return embed
 
 
-class TagTracker(commands.Cog, hidden=True):
+class TagTracker(commands.Cog):
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.tag = SERVER_TAG
         self.channel_id = AUTO_CHANNEL_ID
         self.store_file = Path(__file__).with_name("tagged_users.json")
-        self.store = self._load_json(self.store_file)
+        self.store = self._load_store()
         self._ready_synced = False
 
-    def _load_json(self, path: Path) -> dict:
-        if not path.exists():
+    def _load_store(self) -> dict:
+        if not self.store_file.exists():
             return {}
         try:
-            with path.open("r", encoding="utf-8") as f:
+            with self.store_file.open("r", encoding="utf-8") as f:
                 data = json.load(f)
                 return data if isinstance(data, dict) else {}
         except Exception as e:
-            print(f"[TagTracker] Load error ({path.name}): {e}")
+            print(f"[TagTracker] Load error: {e}")
             return {}
 
-    def _save_json(self, path: Path, payload: dict):
-        tmp = path.with_suffix(".tmp")
+    def _save_store(self):
+        tmp = self.store_file.with_suffix(".tmp")
         try:
             with tmp.open("w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=4)
-            os.replace(tmp, path)
+                json.dump(self.store, f, indent=4)
+            os.replace(tmp, self.store_file)
         except Exception as e:
-            print(f"[TagTracker] Save error ({path.name}): {e}")
+            print(f"[TagTracker] Save error: {e}")
 
     def _guild_map(self, guild_id: int) -> dict:
         return self.store.setdefault(str(guild_id), {})
@@ -112,9 +106,8 @@ class TagTracker(commands.Cog, hidden=True):
         channel = await self._get_auto_channel(member.guild)
         if channel is None:
             return
-        embed = build_tag_embed(member, added=added)
         try:
-            await channel.send(embed=embed)
+            await channel.send(embed=build_tag_embed(member, added=added))
         except discord.HTTPException as e:
             print(f"[TagTracker] Alert send error: {e}")
 
@@ -154,7 +147,7 @@ class TagTracker(commands.Cog, hidden=True):
                 changed = True
 
         if changed:
-            self._save_json(self.store_file, self.store)
+            self._save_store()
 
     @commands.Cog.listener()
     async def on_ready(self):
@@ -167,7 +160,7 @@ class TagTracker(commands.Cog, hidden=True):
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         if await self._process_member(member, notify=True):
-            self._save_json(self.store_file, self.store)
+            self._save_store()
 
     @commands.Cog.listener()
     async def on_member_remove(self, member: discord.Member):
@@ -175,13 +168,13 @@ class TagTracker(commands.Cog, hidden=True):
         uid = str(member.id)
         if uid in gmap:
             del gmap[uid]
-            self._save_json(self.store_file, self.store)
+            self._save_store()
             await self._send_tag_alert(member, added=False)
 
     @commands.Cog.listener()
     async def on_member_update(self, before: discord.Member, after: discord.Member):
         if await self._process_member(after, notify=True):
-            self._save_json(self.store_file, self.store)
+            self._save_store()
 
     @commands.Cog.listener()
     async def on_user_update(self, before: discord.User, after: discord.User):
@@ -191,9 +184,9 @@ class TagTracker(commands.Cog, hidden=True):
             if member and await self._process_member(member, notify=True):
                 changed = True
         if changed:
-            self._save_json(self.store_file, self.store)
+            self._save_store()
 
-    @commands.command(name="tagcount", hidden=True)
+    @commands.command(name="tagcount")
     async def tagcount_command(self, ctx: commands.Context):
         await self._sync_guild(ctx.guild, notify=False)
         gmap = self._guild_map(ctx.guild.id)
