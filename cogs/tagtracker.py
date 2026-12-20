@@ -1,3 +1,4 @@
+import unicodedata
 import discord
 from discord.ext import commands
 
@@ -14,20 +15,47 @@ def create_embed(guild, title="", description="", color=0x2B2D31):
     return embed
 
 
-def has_tag(member: discord.Member, tag: str) -> bool:
-    """Checks display_name, global_name, and username for the server tag."""
+def _norm(text: str | None) -> str:
+    if not text:
+        return ""
+    return unicodedata.normalize("NFKC", text).casefold()
+
+
+def has_tag(member: discord.Member, guild: discord.Guild, tag: str) -> bool:
+    """Checks native Discord guild/clan tag metadata first, then name fallbacks."""
     if member.bot:
         return False
-    names = [
-        member.display_name or "",
-        member.global_name or "",
-        member.name or "",
-    ]
-    return any(tag in n for n in names)
+
+    target = _norm(tag)
+
+    # 1. Native Discord Server Tag / Primary Guild metadata (discord.py builds that expose it)
+    for attr in ("primary_guild", "clan"):
+        obj = getattr(member, attr, None)
+        if obj is None:
+            continue
+        obj_guild_id = getattr(obj, "id", None) or getattr(obj, "guild_id", None)
+        obj_tag = getattr(obj, "tag", None)
+        obj_badge = getattr(obj, "badge", None)
+        if obj_guild_id == guild.id:
+            return True
+        if obj_tag and _norm(obj_tag) == target:
+            return True
+        if obj_badge and _norm(str(obj_badge)) == target:
+            return True
+
+    # 2. Fallback: display_name, global_name, username
+    names = (member.display_name, member.global_name, member.name)
+    return any(target in _norm(n) for n in names)
 
 
 class TagListView(discord.ui.View):
-    def __init__(self, guild: discord.Guild, members: list[discord.Member], author_id: int, per_page: int = ITEMS_PER_PAGE):
+    def __init__(
+        self,
+        guild: discord.Guild,
+        members: list[discord.Member],
+        author_id: int,
+        per_page: int = ITEMS_PER_PAGE,
+    ):
         super().__init__(timeout=120)
         self.guild = guild
         self.members = members
@@ -35,6 +63,7 @@ class TagListView(discord.ui.View):
         self.per_page = per_page
         self.page = 0
         self.total_pages = max(1, (len(members) - 1) // per_page + 1)
+        self.message: discord.Message | None = None
         self._update_buttons()
 
     def _update_buttons(self):
@@ -54,13 +83,12 @@ class TagListView(discord.ui.View):
             f"Tag: **{SERVER_TAG}** | Total: **{len(self.members)}** member(s)\n\n"
             + "\n".join(lines)
         )
-        embed = create_embed(
+        return create_embed(
             self.guild,
             title=f"🏷️ Tag List (Page {self.page + 1}/{self.total_pages})",
             description=description,
             color=discord.Color.purple(),
         )
-        return embed
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.author_id:
@@ -101,7 +129,7 @@ class TagTracker(commands.Cog):
         self.tag = SERVER_TAG
 
     def _get_tag_members(self, guild: discord.Guild) -> list[discord.Member]:
-        return [m for m in guild.members if has_tag(m, self.tag)]
+        return [m for m in guild.members if has_tag(m, guild, self.tag)]
 
     @commands.command(
         name="tagcount",
@@ -131,7 +159,7 @@ class TagTracker(commands.Cog):
             embed = create_embed(
                 ctx.guild,
                 title="🏷️ Tag List",
-                description=f"Abhi kisi bhi member ke naam mein **{self.tag}** tag nahi mila.",
+                description=f"Abhi kisi bhi member ke naam ya tag mein **{self.tag}** nahi mila.",
                 color=discord.Color.orange(),
             )
             return await ctx.send(embed=embed)
@@ -139,6 +167,26 @@ class TagTracker(commands.Cog):
         view = TagListView(ctx.guild, members, ctx.author.id)
         msg = await ctx.send(embed=view.build_embed(), view=view)
         view.message = msg
+
+    @commands.command(
+        name="tagdebug",
+        help="Debugs tag attributes on a member.\nExample: &tagdebug @User",
+    )
+    @commands.has_permissions(manage_guild=True)
+    async def tagdebug_command(self, ctx: commands.Context, member: discord.Member = None):
+        target = member or ctx.author
+        pg = getattr(target, "primary_guild", None)
+        clan = getattr(target, "clan", None)
+        info = (
+            f"**User:** {target} (`{target.id}`)\n"
+            f"**name:** `{target.name}`\n"
+            f"**global_name:** `{target.global_name}`\n"
+            f"**display_name:** `{target.display_name}`\n"
+            f"**primary_guild:** `{pg!r}`\n"
+            f"**clan:** `{clan!r}`\n"
+            f"**discord.py:** `{discord.__version__}`"
+        )
+        await ctx.send(embed=create_embed(ctx.guild, title="🛠️ Tag Debug", description=info[:4000]))
 
 
 async def setup(bot):
