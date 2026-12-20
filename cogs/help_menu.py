@@ -69,10 +69,17 @@ EMOJI_MAP = {
     "welcome": "💌",
 }
 
-HAS_COMPONENTS_V2 = (
-    hasattr(discord.ui, "LayoutView")
-    and hasattr(discord.ui, "Container")
-    and hasattr(discord.ui, "Section")
+HAS_COMPONENTS_V2 = all(
+    hasattr(discord.ui, attr)
+    for attr in (
+        "LayoutView",
+        "Container",
+        "Section",
+        "TextDisplay",
+        "Thumbnail",
+        "Separator",
+        "ActionRow",
+    )
 )
 
 
@@ -449,8 +456,9 @@ class HelpCog(commands.Cog):
             if isinstance(result, discord.Embed):
                 return await ctx.send(embed=result)
 
-        if HAS_COMPONENTS_V2:
-            view = LoveHeavenV2View(self.bot, ctx.guild, ctx.author, prefix)
+        v2_view_cls = globals().get("LoveHeavenV2View") if HAS_COMPONENTS_V2 else None
+        if v2_view_cls is not None:
+            view = v2_view_cls(self.bot, ctx.guild, ctx.author, prefix)
             view.message = await ctx.send(view=view)
         else:
             embed = discord.Embed(
@@ -471,8 +479,9 @@ class HelpCog(commands.Cog):
             if isinstance(result, discord.Embed):
                 return await interaction.response.send_message(embed=result, ephemeral=True)
 
-        if HAS_COMPONENTS_V2:
-            view = LoveHeavenV2View(self.bot, interaction.guild, interaction.user, prefix)
+        v2_view_cls = globals().get("LoveHeavenV2View") if HAS_COMPONENTS_V2 else None
+        if v2_view_cls is not None:
+            view = v2_view_cls(self.bot, interaction.guild, interaction.user, prefix)
             await interaction.response.send_message(view=view, ephemeral=True)
             view.message = await interaction.original_response()
         else:
