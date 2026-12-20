@@ -421,17 +421,7 @@ if HAS_COMPONENTS_V2:
             children.append(discord.ui.Separator())
 
             footer_txt = build_footer_text(self.author.display_name, self.page, total_pages, self.prefix)
-            invite_btn = discord.ui.Button(label="Invite", style=discord.ButtonStyle.link, url=VANITY_INVITE_URL)
-            try:
-                children.append(
-                    discord.ui.Section(
-                        discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"),
-                        accessory=invite_btn,
-                    )
-                )
-            except TypeError:
-                children.append(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
-                children.append(discord.ui.ActionRow(invite_btn))
+            children.append(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
 
             self.add_item(discord.ui.Container(*children, accent_color=ACCENT_COLOR))
 
