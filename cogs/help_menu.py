@@ -1,24 +1,13 @@
 import inspect
-import math
 import discord
 from discord.ext import commands
 
-IMAGE_URL = (
-    "https://cdn.discordapp.com/attachments/1532422031650455655/"
-    "1573473889915502682/IMG_3099.png"
-    "?ex=6b022341&is=6b00d1c1&hm=30f2f09afc213ed06927a0d470e0c00f59cddbe2158d58632a47cd1e3f59f422&"
-)
 DEFAULT_AVATAR = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500&auto=format&fit=crop&q=60"
 VANITY_INVITE_URL = "https://discord.gg/loveheaven"
 BOT_CREDIT = "Mr Zeus"
 ACCENT_COLOR = 0x3498DB
 COMMANDS_PER_PAGE = 18
 MAX_TEXT_LEN = 3400
-
-HOME_DESCRIPTION = (
-    "Experience the ultimate Discord bot designed for seamless "
-    "management and community engagement."
-)
 
 CATEGORY_DESCRIPTIONS = {
     "antinuke": "Protect your server from nukers, rogue bots and mass actions",
@@ -66,13 +55,14 @@ HAS_COMPONENTS_V2 = (
     hasattr(discord.ui, "LayoutView")
     and hasattr(discord.ui, "Container")
     and hasattr(discord.ui, "Section")
-    and hasattr(discord.ui, "MediaGallery")
 )
 
 
 def get_bot_dp(bot, guild=None) -> str:
-    if getattr(bot, "user", None) and bot.user.display_avatar:
-        return bot.user.display_avatar.url
+    """Sirf system/bot ki DP return karta hai."""
+    user = getattr(bot, "user", None)
+    if user and getattr(user, "display_avatar", None):
+        return user.display_avatar.url
     if guild and guild.icon:
         return guild.icon.url
     return DEFAULT_AVATAR
@@ -110,19 +100,19 @@ def count_bot_commands(bot) -> int:
     return sum(1 for cmd in bot.walk_commands() if not cmd.hidden)
 
 
+def format_cog_name(cog_name: str) -> str:
+    return "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+
+
 def get_active_cogs(bot) -> list[str]:
-    cogs = [
-        cog_name
-        for cog_name in bot.cogs
-        if cog_name.lower() not in ["helpcog", "help"]
-    ]
-    sorted_cogs = sorted(cogs, key=lambda name: name.lower())
+    """Active cogs ko A-Z sort karke return karta hai."""
     active = []
-    for cog_name in sorted_cogs:
-        cog = bot.get_cog(cog_name)
+    for cog_name, cog in bot.cogs.items():
+        if cog_name.lower() in ("helpcog", "help"):
+            continue
         if cog and any(not cmd.hidden for cmd in cog.get_commands()):
             active.append(cog_name)
-    return active
+    return sorted(active, key=lambda name: format_cog_name(name).lower())
 
 
 def get_category_description(cog_name: str, display_name: str) -> str:
@@ -142,7 +132,7 @@ def get_command_description(cmd) -> str:
 
 def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
     all_cogs = get_active_cogs(bot)
-    per_page = 24  # 1 Home + 24 Cogs = 25 max
+    per_page = 24
     start = cog_page * per_page
     chunk = all_cogs[start : start + per_page]
 
@@ -150,12 +140,12 @@ def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
         discord.SelectOption(
             label="Home",
             value="__home__",
-            description="Return to the main Love heaven help overview.",
+            description="Return to the main Love Haven help overview.",
             emoji="🏠",
         )
     ]
     for cog_name in chunk:
-        display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+        display_name = format_cog_name(cog_name)
         emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
         cat_desc = get_category_description(cog_name, display_name)
         options.append(
@@ -171,23 +161,30 @@ def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
 
 def get_home_body_text(bot, prefix: str) -> str:
     cogs = get_active_cogs(bot)
-    cat_lines = []
+    commands_count = count_bot_commands(bot)
+
+    module_lines = []
     for cog_name in cogs[:25]:
-        display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+        display_name = format_cog_name(cog_name)
         emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
-        cat_lines.append(f"{emoji} `» {display_name}`")
+        module_lines.append(f"> {emoji} » **{display_name}**")
+
+    modules_block = "\n".join(module_lines) if module_lines else "> 🔹 » **No Modules**"
 
     return (
-        f"## Love heaven help\n"
-        f"{HOME_DESCRIPTION}\n\n"
-        f"**Prefix** `{prefix}` • **Commands** `{count_bot_commands(bot):,}` • **Modules** `{len(cogs)}`\n\n"
-        + "\n".join(cat_lines)
+        f"## Hey, I'm Love Haven™\n"
+        f"A powerful multipurpose bot with Fastest Antinuke\n\n"
+        f"• My Prefix is `{prefix}`\n"
+        f"• Total Commands: `{commands_count:,}`\n"
+        f"• Quick Setup: `Security`\n"
+        f"• Choose a Specific Module of your Desire\n\n"
+        f"{modules_block}"
     )
 
 
 def build_category_pages(bot, cog_name: str) -> list[str]:
     cog = bot.get_cog(cog_name)
-    display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+    display_name = format_cog_name(cog_name)
     emoji = EMOJI_MAP.get(cog_name.lower(), "🛡️")
     if not cog:
         return [f"### {emoji} {display_name}\n❌ Category not found."]
@@ -195,13 +192,20 @@ def build_category_pages(bot, cog_name: str) -> list[str]:
     desc = get_category_description(cog_name, display_name)
     header = f"### {emoji} {display_name}\n{desc}\n\n"
 
+    visible_cmds = sorted(
+        (cmd for cmd in cog.get_commands() if not cmd.hidden),
+        key=lambda c: c.qualified_name.lower(),
+    )
+
     sections: list[tuple[str, list[str]]] = []
-    top_pills = []
-    for cmd in cog.get_commands():
-        if cmd.hidden:
-            continue
+    top_pills: list[str] = []
+
+    for cmd in visible_cmds:
         if isinstance(cmd, commands.Group):
-            sub_pills = [f"`{sub.qualified_name}`" for sub in cmd.commands if not sub.hidden]
+            sub_pills = sorted(
+                (f"`{sub.qualified_name}`" for sub in cmd.commands if not sub.hidden),
+                key=lambda s: s.lower(),
+            )
             if sub_pills:
                 sections.append((cmd.name.capitalize(), sub_pills))
             else:
@@ -210,7 +214,9 @@ def build_category_pages(bot, cog_name: str) -> list[str]:
             top_pills.append(f"`{cmd.qualified_name}`")
 
     if top_pills:
-        sections.insert(0, (display_name, top_pills))
+        sections.insert(0, (display_name, sorted(top_pills, key=lambda s: s.lower())))
+
+    sections.sort(key=lambda item: item[0].lower())
 
     pages: list[str] = []
     current = header
@@ -255,7 +261,7 @@ if HAS_COMPONENTS_V2:
             self.parent_view.rebuild(interaction.guild)
             await interaction.response.edit_message(view=self.parent_view)
 
-    class LoveHeavenV2View(discord.ui.LayoutView):
+    class LoveHavenV2View(discord.ui.LayoutView):
         def __init__(self, bot, guild, author: discord.abc.User, prefix: str):
             super().__init__(timeout=180)
             self.bot = bot
@@ -288,17 +294,13 @@ if HAS_COMPONENTS_V2:
             total_pages = max(1, len(pages))
             self.page = max(0, min(self.page, total_pages - 1))
 
-            children = []
-            if self.selected_value == "__home__" and IMAGE_URL:
-                children.append(discord.ui.MediaGallery(discord.MediaGalleryItem(media=IMAGE_URL)))
-
-            children.append(
+            children = [
                 discord.ui.Section(
                     discord.ui.TextDisplay(pages[self.page]),
                     accessory=discord.ui.Thumbnail(media=get_bot_dp(self.bot, guild)),
-                )
-            )
-            children.append(discord.ui.Separator())
+                ),
+                discord.ui.Separator(),
+            ]
 
             if self.selected_value != "__home__":
                 nav_row = discord.ui.ActionRow()
@@ -382,10 +384,11 @@ class HelpCog(commands.Cog):
                 return await ctx.send(embed=embed)
 
         if HAS_COMPONENTS_V2:
-            view = LoveHeavenV2View(self.bot, ctx.guild, ctx.author, prefix)
+            view = LoveHavenV2View(self.bot, ctx.guild, ctx.author, prefix)
             view.message = await ctx.send(view=view)
         else:
             embed = discord.Embed(description=get_home_body_text(self.bot, prefix), color=ACCENT_COLOR)
+            embed.set_thumbnail(url=get_bot_dp(self.bot, ctx.guild))
             await ctx.send(embed=embed)
 
 
