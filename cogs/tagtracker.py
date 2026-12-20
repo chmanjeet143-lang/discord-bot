@@ -25,38 +25,25 @@ def _norm(text: str | None) -> str:
     return unicodedata.normalize("NFKC", text).casefold()
 
 
-def _get_native_tag_info(user: discord.abc.User):
-    """Returns (supported: bool, guild_id: int | None, tag: str | None)."""
-    supported = False
-    for attr in ("primary_guild", "clan"):
-        if hasattr(user, attr):
-            supported = True
-            obj = getattr(user, attr, None)
-            if obj is not None:
-                guild_id = getattr(obj, "id", None) or getattr(obj, "guild_id", None)
-                tag = getattr(obj, "tag", None)
-                return True, guild_id, tag
-    return supported, None, None
-
-
 def has_current_tag(member: discord.Member, guild: discord.Guild, tag: str) -> bool:
-    """Strictly checks whether the member CURRENTLY has this guild's server tag."""
+    """Strictly checks ONLY native Discord guild/clan tag metadata. No name fallback."""
     if member.bot:
         return False
 
     target = _norm(tag)
-    supported, guild_id, native_tag = _get_native_tag_info(member)
 
-    if supported:
+    for attr in ("primary_guild", "clan"):
+        obj = getattr(member, attr, None)
+        if obj is None:
+            continue
+        guild_id = getattr(obj, "id", None) or getattr(obj, "guild_id", None)
+        native_tag = getattr(obj, "tag", None)
         if guild_id == guild.id:
-            if native_tag:
-                return _norm(native_tag) == target
-            return True
-        return False
+            if native_tag is None:
+                return True
+            return _norm(native_tag) == target
 
-    # Fallback ONLY when the installed discord.py version does not expose native guild tags
-    names = (member.display_name, member.global_name, member.name)
-    return any(target in _norm(n) for n in names)
+    return False
 
 
 class TagListView(discord.ui.View):
@@ -167,7 +154,6 @@ class TagTracker(commands.Cog):
         return self.store.setdefault(str(guild_id), {})
 
     def _sync_member(self, member: discord.Member) -> bool:
-        """Returns True if state changed."""
         guild = member.guild
         gmap = self._guild_map(guild.id)
         uid = str(member.id)
@@ -189,14 +175,13 @@ class TagTracker(commands.Cog):
         gmap = self._guild_map(guild.id)
         changed = False
 
-        # Remove users no longer in guild
         for uid in list(gmap.keys()):
             if uid not in current_ids:
                 del gmap[uid]
                 changed = True
 
         for member in guild.members:
-            if _sync := self._sync_member(member):
+            if self._sync_member(member):
                 changed = True
 
         if changed:
@@ -235,10 +220,14 @@ class TagTracker(commands.Cog):
         if changed:
             self._save_store()
 
-    @commands.command(
-        name="tagsync",
-        help="Re-syncs current active server tag holders and removes stale entries.",
-    )
+    @commands.command(name="tagreset", help="Clears saved tag records for this server.")
+    @commands.has_permissions(administrator=True)
+    async def tagreset_command(self, ctx: commands.Context):
+        self.store[str(ctx.guild.id)] = {}
+        self._save_store()
+        await ctx.send(embed=create_embed(ctx.guild, title="🗑️ Tag Store Reset", description="Purane saare tag records clear kar diye gaye hain.", color=discord.Color.green()))
+
+    @commands.command(name="tagsync", help="Re-syncs current active server tag holders.")
     @commands.has_permissions(manage_guild=True)
     async def tagsync_command(self, ctx: commands.Context):
         self._sync_guild(ctx.guild)
@@ -247,21 +236,18 @@ class TagTracker(commands.Cog):
             embed=create_embed(
                 ctx.guild,
                 title="🔄 Tag Sync Complete",
-                description=f"Current active **{self.tag}** tag members synced: **{count}**.",
+                description=f"Strict active **{self.tag}** tag members: **{count}**.",
                 color=discord.Color.green(),
             )
         )
 
-    @commands.command(
-        name="tagcount",
-        help="Shows live count of members currently wearing the server tag.",
-    )
+    @commands.command(name="tagcount", help="Shows live count of members currently wearing the server tag.")
     async def tagcount_command(self, ctx: commands.Context):
         self._sync_guild(ctx.guild)
         gmap = self._guild_map(ctx.guild.id)
         embed = create_embed(
             ctx.guild,
-            title="🏷️ Server Tag Count (Live)",
+            title="🏷️ Server Tag Count (Strict)",
             description=(
                 f"**Tag:** {self.tag}\n"
                 f"**Active Members with tag:** {len(gmap)}\n"
@@ -271,10 +257,7 @@ class TagTracker(commands.Cog):
         )
         await ctx.send(embed=embed)
 
-    @commands.command(
-        name="taglist",
-        help="Lists members currently wearing the server tag with Prev/Next buttons.",
-    )
+    @commands.command(name="taglist", help="Lists members currently wearing the server tag with Prev/Next buttons.")
     async def taglist_command(self, ctx: commands.Context):
         self._sync_guild(ctx.guild)
         gmap = self._guild_map(ctx.guild.id)
@@ -285,7 +268,7 @@ class TagTracker(commands.Cog):
                 embed=create_embed(
                     ctx.guild,
                     title="🏷️ Live Tag List",
-                    description=f"Abhi kisi member ke paas active **{self.tag}** tag nahi hai.",
+                    description=f"Strict check ke hisaab se abhi kisi member ke paas **{self.tag}** tag match nahi hua.",
                     color=discord.Color.orange(),
                 )
             )
