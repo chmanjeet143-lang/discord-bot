@@ -13,6 +13,12 @@ MAX_TEXT_LEN = 3400
 ADMIN_ONLY_MSG = "You need Administrator permission to view this command."
 NOT_OWNER_MSG = "Only the user who requested this help menu can use it."
 
+HIDDEN_COGS = {
+    "helpcog",
+    "help",
+    "moonlightheavencontrolpanel",
+}
+
 ADMIN_CATEGORIES = {
     "antinuke",
     "automod",
@@ -142,19 +148,24 @@ async def get_current_prefix(bot, guild=None) -> str:
 
 
 def format_cog_name(cog_name: str) -> str:
-    return "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+    return "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name.strip()
 
 
 def get_active_cogs(bot, member: discord.abc.User | None = None) -> list[str]:
     can_view_admin = is_admin_member(member)
     active = []
     for cog_name, cog in bot.cogs.items():
-        if cog_name.lower() in ("helpcog", "help"):
+        if not cog_name or not cog_name.strip():
             continue
-        if is_admin_category(cog_name) and not can_view_admin:
+        cleaned = cog_name.strip().lower()
+        if cleaned in HIDDEN_COGS:
+            continue
+        if is_admin_category(cleaned) and not can_view_admin:
             continue
         if cog and any(not cmd.hidden for cmd in cog.get_commands()):
-            active.append(cog_name)
+            display_name = format_cog_name(cog_name)
+            if display_name:
+                active.append(cog_name)
     return sorted(active, key=lambda name: format_cog_name(name).lower())
 
 
@@ -221,6 +232,8 @@ def get_home_body_text(bot, prefix: str, member: discord.abc.User | None = None)
     module_lines = []
     for cog_name in cogs[:25]:
         display_name = format_cog_name(cog_name)
+        if not display_name:
+            continue
         emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
         module_lines.append(f"> {emoji} » **{display_name}**")
 
@@ -405,15 +418,19 @@ if HAS_COMPONENTS_V2:
                 children.append(nav_row)
 
             children.append(discord.ui.ActionRow(V2CategorySelect(self, self.bot, self.author, self.cog_page)))
-
-            footer_row = discord.ui.ActionRow()
-            footer_row.add_item(
-                discord.ui.Button(label="Invite", style=discord.ButtonStyle.link, url=VANITY_INVITE_URL)
-            )
-            children.append(footer_row)
+            children.append(discord.ui.Separator())
 
             footer_txt = build_footer_text(self.author.display_name, self.page, total_pages, self.prefix)
-            children.append(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
+            children.append(
+                discord.ui.Section(
+                    discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"),
+                    accessory=discord.ui.Button(
+                        label="Invite",
+                        style=discord.ButtonStyle.link,
+                        url=VANITY_INVITE_URL,
+                    ),
+                )
+            )
 
             self.add_item(discord.ui.Container(*children, accent_color=ACCENT_COLOR))
 
