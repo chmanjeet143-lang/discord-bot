@@ -1,3 +1,5 @@
+import inspect
+import math
 import discord
 from discord.ext import commands
 
@@ -7,8 +9,11 @@ IMAGE_URL = (
     "?ex=6b022341&is=6b00d1c1&hm=30f2f09afc213ed06927a0d470e0c00f59cddbe2158d58632a47cd1e3f59f422&"
 )
 DEFAULT_AVATAR = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500&auto=format&fit=crop&q=60"
-BOT_CREDIT = "Bot Made By : Zeus"
+VANITY_INVITE_URL = "https://discord.gg/loveheaven"
+BOT_CREDIT = "Mr Zeus"
 ACCENT_COLOR = 0x3498DB
+COMMANDS_PER_PAGE = 18
+MAX_TEXT_LEN = 3400
 
 HOME_DESCRIPTION = (
     "Experience the ultimate Discord bot designed for seamless "
@@ -16,6 +21,7 @@ HOME_DESCRIPTION = (
 )
 
 CATEGORY_DESCRIPTIONS = {
+    "antinuke": "Protect your server from nukers, rogue bots and mass actions",
     "automod": "Automated protection rules to filter spam, links, and unwanted chat activity.",
     "boost": "Server boost alerts, milestones, and perk management tools.",
     "bump": "Reminder and bump utilities to keep your server visible and growing.",
@@ -38,6 +44,7 @@ COMMAND_DESCRIPTIONS = {
 }
 
 EMOJI_MAP = {
+    "antinuke": "🛡️",
     "automod": "🤖",
     "boost": "🚀",
     "bump": "📢",
@@ -64,7 +71,6 @@ HAS_COMPONENTS_V2 = (
 
 
 def get_bot_dp(bot, guild=None) -> str:
-    """Side thumbnail ke liye bot ki DP (avatar) return karta hai."""
     if getattr(bot, "user", None) and bot.user.display_avatar:
         return bot.user.display_avatar.url
     if guild and guild.icon:
@@ -72,8 +78,7 @@ def get_bot_dp(bot, guild=None) -> str:
     return DEFAULT_AVATAR
 
 
-def get_current_prefix(bot, guild=None) -> str:
-    """Bot ka current active prefix nikalta hai."""
+async def get_current_prefix(bot, guild=None) -> str:
     prefix = bot.command_prefix
     if callable(prefix):
         try:
@@ -85,6 +90,8 @@ def get_current_prefix(bot, guild=None) -> str:
                     self.content = ""
 
             res = prefix(bot, _DummyMsg(guild, bot))
+            if inspect.isawaitable(res):
+                res = await res
             if isinstance(res, (list, tuple)) and res:
                 return str(res[0])
             if isinstance(res, str) and res:
@@ -92,7 +99,6 @@ def get_current_prefix(bot, guild=None) -> str:
         except Exception:
             pass
         return ","
-
     if isinstance(prefix, (list, tuple)) and prefix:
         return str(prefix[0])
     if isinstance(prefix, str) and prefix:
@@ -101,12 +107,10 @@ def get_current_prefix(bot, guild=None) -> str:
 
 
 def count_bot_commands(bot) -> int:
-    """Sabhi public commands aur subcommands count karta hai."""
     return sum(1 for cmd in bot.walk_commands() if not cmd.hidden)
 
 
 def get_active_cogs(bot) -> list[str]:
-    """Help cog ke alawa active cogs ki sorted list return karta hai."""
     cogs = [
         cog_name
         for cog_name in bot.cogs
@@ -136,7 +140,12 @@ def get_command_description(cmd) -> str:
     return cmd.short_doc or cmd.help or "No description provided."
 
 
-def build_select_options(bot) -> list[discord.SelectOption]:
+def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
+    all_cogs = get_active_cogs(bot)
+    per_page = 24  # 1 Home + 24 Cogs = 25 max
+    start = cog_page * per_page
+    chunk = all_cogs[start : start + per_page]
+
     options = [
         discord.SelectOption(
             label="Home",
@@ -145,214 +154,207 @@ def build_select_options(bot) -> list[discord.SelectOption]:
             emoji="🏠",
         )
     ]
-    for cog_name in get_active_cogs(bot):
+    for cog_name in chunk:
         display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
         emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
         cat_desc = get_category_description(cog_name, display_name)
         options.append(
             discord.SelectOption(
-                label=f"{display_name} Commands",
+                label=f"» {display_name}",
                 value=cog_name,
                 description=cat_desc[:100],
                 emoji=emoji,
             )
         )
-    return options[:25]
+    return options
 
 
 def get_home_body_text(bot, prefix: str) -> str:
-    commands_count = count_bot_commands(bot)
-    modules_count = len(get_active_cogs(bot))
+    cogs = get_active_cogs(bot)
+    cat_lines = []
+    for cog_name in cogs[:25]:
+        display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+        emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
+        cat_lines.append(f"{emoji} `» {display_name}`")
+
     return (
         f"## Love heaven help\n"
         f"{HOME_DESCRIPTION}\n\n"
-        f"**Prefix** `{prefix}`\n"
-        f"**Commands** `{commands_count:,}`\n"
-        f"**Modules** `{modules_count}`"
+        f"**Prefix** `{prefix}` • **Commands** `{count_bot_commands(bot):,}` • **Modules** `{len(cogs)}`\n\n"
+        + "\n".join(cat_lines)
     )
 
 
-def get_category_body_text(bot, cog_name: str, prefix: str) -> str:
+def build_category_pages(bot, cog_name: str) -> list[str]:
     cog = bot.get_cog(cog_name)
     display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
+    emoji = EMOJI_MAP.get(cog_name.lower(), "🛡️")
     if not cog:
-        return f"## Love heaven help\n❌ This category could not be found."
+        return [f"### {emoji} {display_name}\n❌ Category not found."]
 
-    cat_desc = get_category_description(cog_name, display_name)
-    lines = []
+    desc = get_category_description(cog_name, display_name)
+    header = f"### {emoji} {display_name}\n{desc}\n\n"
+
+    sections: list[tuple[str, list[str]]] = []
+    top_pills = []
     for cmd in cog.get_commands():
         if cmd.hidden:
             continue
-        desc = get_command_description(cmd)
         if isinstance(cmd, commands.Group):
-            sub_cmds = [sub.name for sub in cmd.commands if not sub.hidden]
-            sub_str = f" (Subcommands: {', '.join(sub_cmds)})" if sub_cmds else ""
-            lines.append(f"• `{prefix}{cmd.name}`{sub_str} — *{desc}*")
+            sub_pills = [f"`{sub.qualified_name}`" for sub in cmd.commands if not sub.hidden]
+            if sub_pills:
+                sections.append((cmd.name.capitalize(), sub_pills))
+            else:
+                top_pills.append(f"`{cmd.qualified_name}`")
         else:
-            lines.append(f"• `{prefix}{cmd.name}` — *{desc}*")
+            top_pills.append(f"`{cmd.qualified_name}`")
 
-    cmds_block = "\n".join(lines) if lines else "No public commands available in this category."
+    if top_pills:
+        sections.insert(0, (display_name, top_pills))
+
+    pages: list[str] = []
+    current = header
+    for sec_title, pills in sections:
+        idx = 0
+        while idx < len(pills):
+            batch = pills[idx : idx + COMMANDS_PER_PAGE]
+            idx += COMMANDS_PER_PAGE
+            block = f"**{sec_title}**\n" + " ".join(batch) + "\n\n"
+            if len(current) + len(block) > MAX_TEXT_LEN and current != header:
+                pages.append(current.strip())
+                current = header + block
+            else:
+                current += block
+
+    if current.strip():
+        pages.append(current.strip())
+    return pages or [f"{header}No commands available."]
+
+
+def build_footer_text(requester_name: str, page: int, total_pages: int, prefix: str) -> str:
     return (
-        f"## Love heaven help\n"
-        f"**{display_name} Commands**\n"
-        f"{cat_desc}\n\n"
-        f"{cmds_block}"
+        f"Requested by **{requester_name}** | Page **{page + 1}/{total_pages}**\n"
+        f"Use `{prefix}help (command)` for details about a specific command."
     )
 
 
 if HAS_COMPONENTS_V2:
-    class V2HelpDropdown(discord.ui.Select):
-        def __init__(self, parent_view, bot, prefix: str):
+    class V2CategorySelect(discord.ui.Select):
+        def __init__(self, parent_view, bot, cog_page: int):
             self.parent_view = parent_view
-            self.bot = bot
-            self.prefix = prefix
             super().__init__(
-                placeholder="Home",
+                placeholder="Select a category...",
                 min_values=1,
                 max_values=1,
-                options=build_select_options(bot),
+                options=build_select_options(bot, cog_page=cog_page),
             )
 
         async def callback(self, interaction: discord.Interaction):
             self.parent_view.selected_value = self.values[0]
+            self.parent_view.page = 0
             self.parent_view.rebuild(interaction.guild)
             await interaction.response.edit_message(view=self.parent_view)
 
     class LoveHeavenV2View(discord.ui.LayoutView):
-        def __init__(self, bot, guild, prefix: str, selected_value: str = "__home__"):
+        def __init__(self, bot, guild, author: discord.abc.User, prefix: str):
             super().__init__(timeout=180)
             self.bot = bot
+            self.guild = guild
+            self.author = author
             self.prefix = prefix
-            self.selected_value = selected_value
+            self.selected_value = "__home__"
+            self.page = 0
+            self.cog_page = 0
             self.message = None
             self.rebuild(guild)
 
+        async def interaction_check(self, interaction: discord.Interaction) -> bool:
+            if interaction.user.id != self.author.id:
+                await interaction.response.send_message(
+                    "Sirf jisne help mangi hai wahi is menu ko chala sakta hai.",
+                    ephemeral=True,
+                )
+                return False
+            return True
+
+        def _pages_for_current(self) -> list[str]:
+            if self.selected_value == "__home__":
+                return [get_home_body_text(self.bot, self.prefix)]
+            return build_category_pages(self.bot, self.selected_value)
+
         def rebuild(self, guild):
             self.clear_items()
-            dp_url = get_bot_dp(self.bot, guild)
+            pages = self._pages_for_current()
+            total_pages = max(1, len(pages))
+            self.page = max(0, min(self.page, total_pages - 1))
 
-            if self.selected_value == "__home__":
-                header_text = get_home_body_text(self.bot, self.prefix)
-            else:
-                header_text = get_category_body_text(self.bot, self.selected_value, self.prefix)
+            children = []
+            if self.selected_value == "__home__" and IMAGE_URL:
+                children.append(discord.ui.MediaGallery(discord.MediaGalleryItem(media=IMAGE_URL)))
 
-            gallery_items = []
-            if IMAGE_URL:
-                gallery_items.append(discord.MediaGalleryItem(media=IMAGE_URL))
-
-            container_children = []
-            if gallery_items:
-                container_children.append(discord.ui.MediaGallery(*gallery_items))
-
-            # Bot DP side mein + bada Love heaven help heading aur stats
-            container_children.append(
+            children.append(
                 discord.ui.Section(
-                    discord.ui.TextDisplay(header_text),
-                    accessory=discord.ui.Thumbnail(media=dp_url),
+                    discord.ui.TextDisplay(pages[self.page]),
+                    accessory=discord.ui.Thumbnail(media=get_bot_dp(self.bot, guild)),
                 )
             )
-            container_children.append(discord.ui.Separator())
+            children.append(discord.ui.Separator())
 
-            # Embed/Container ke andar Home dropdown
-            dropdown = V2HelpDropdown(self, self.bot, self.prefix)
-            container_children.append(discord.ui.ActionRow(dropdown))
+            if self.selected_value != "__home__":
+                nav_row = discord.ui.ActionRow()
+                first_btn = discord.ui.Button(label="«", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
+                prev_btn = discord.ui.Button(label="‹", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
+                del_btn = discord.ui.Button(label="🗑️", style=discord.ButtonStyle.danger)
+                next_btn = discord.ui.Button(label="›", style=discord.ButtonStyle.secondary, disabled=self.page >= total_pages - 1)
+                last_btn = discord.ui.Button(label="»", style=discord.ButtonStyle.secondary, disabled=self.page >= total_pages - 1)
 
-            # Sabse last mein help command details line + credit
-            footer_line = (
-                f"Use `{self.prefix}help (command)` for details on a specific command\n"
-                f"-# {BOT_CREDIT}"
+                async def go_first(i: discord.Interaction):
+                    self.page = 0
+                    self.rebuild(i.guild)
+                    await i.response.edit_message(view=self)
+
+                async def go_prev(i: discord.Interaction):
+                    self.page = max(0, self.page - 1)
+                    self.rebuild(i.guild)
+                    await i.response.edit_message(view=self)
+
+                async def go_del(i: discord.Interaction):
+                    await i.message.delete()
+
+                async def go_next(i: discord.Interaction):
+                    self.page = min(total_pages - 1, self.page + 1)
+                    self.rebuild(i.guild)
+                    await i.response.edit_message(view=self)
+
+                async def go_last(i: discord.Interaction):
+                    self.page = total_pages - 1
+                    self.rebuild(i.guild)
+                    await i.response.edit_message(view=self)
+
+                first_btn.callback = go_first
+                prev_btn.callback = go_prev
+                del_btn.callback = go_del
+                next_btn.callback = go_next
+                last_btn.callback = go_last
+                nav_row.add_item(first_btn)
+                nav_row.add_item(prev_btn)
+                nav_row.add_item(del_btn)
+                nav_row.add_item(next_btn)
+                nav_row.add_item(last_btn)
+                children.append(nav_row)
+
+            children.append(discord.ui.ActionRow(V2CategorySelect(self, self.bot, self.cog_page)))
+
+            footer_row = discord.ui.ActionRow()
+            footer_row.add_item(
+                discord.ui.Button(label="Invite", style=discord.ButtonStyle.link, url=VANITY_INVITE_URL)
             )
-            container_children.append(discord.ui.TextDisplay(footer_line))
+            children.append(footer_row)
 
-            container = discord.ui.Container(*container_children, accent_color=ACCENT_COLOR)
-            self.add_item(container)
+            footer_txt = build_footer_text(self.author.display_name, self.page, total_pages, self.prefix)
+            children.append(discord.ui.TextDisplay(f"{footer_txt}\n-# Bot Made By : {BOT_CREDIT}"))
 
-        async def on_timeout(self):
-            for child in self.walk_children():
-                if hasattr(child, "disabled"):
-                    child.disabled = True
-            if self.message:
-                try:
-                    await self.message.edit(view=self)
-                except Exception:
-                    pass
-
-
-# Fallback Embed View (agar discord.py 2.5 se purana ho)
-class FallbackDropdown(discord.ui.Select):
-    def __init__(self, bot, guild, prefix: str):
-        self.bot = bot
-        self.guild = guild
-        self.prefix = prefix
-        super().__init__(
-            placeholder="Home",
-            min_values=1,
-            max_values=1,
-            options=build_select_options(bot),
-        )
-
-    async def callback(self, interaction: discord.Interaction):
-        selected = self.values[0]
-        if selected == "__home__":
-            desc = get_home_body_text(self.bot, self.prefix)
-        else:
-            desc = get_category_body_text(self.bot, selected, self.prefix)
-
-        embed = discord.Embed(description=desc, color=ACCENT_COLOR)
-        if IMAGE_URL:
-            embed.set_image(url=IMAGE_URL)
-        embed.set_thumbnail(url=get_bot_dp(self.bot, interaction.guild))
-        embed.set_footer(
-            text=f"Use {self.prefix}help (command) for details on a specific command • {BOT_CREDIT}"
-        )
-        await interaction.response.edit_message(embed=embed, view=self.view)
-
-
-class FallbackHelpView(discord.ui.View):
-    def __init__(self, bot, guild, prefix: str):
-        super().__init__(timeout=180)
-        self.message = None
-        self.add_item(FallbackDropdown(bot, guild, prefix))
-
-    async def on_timeout(self):
-        for child in self.children:
-            child.disabled = True
-        if self.message:
-            try:
-                await self.message.edit(view=self)
-            except Exception:
-                pass
-
-
-def build_command_detail_embed(bot, guild, command_obj, prefix: str) -> discord.Embed:
-    aliases = (
-        ", ".join(f"`{prefix}{a}`" for a in command_obj.aliases)
-        if getattr(command_obj, "aliases", None)
-        else "None"
-    )
-    usage = f"`{prefix}{command_obj.qualified_name} {command_obj.signature}`.strip()"
-    desc = get_command_description(command_obj)
-
-    lines = [
-        "## Love heaven help",
-        f"**Command:** `{prefix}{command_obj.qualified_name}`",
-        f"**Description:** {desc}",
-        f"**Usage:** {usage}",
-        f"**Aliases:** {aliases}",
-    ]
-    if isinstance(command_obj, commands.Group):
-        sub_names = [s.name for s in command_obj.commands if not s.hidden]
-        if sub_names:
-            lines.append(f"**Subcommands:** {', '.join(f'`{n}`' for n in sub_names)}")
-
-    embed = discord.Embed(description="\n".join(lines), color=ACCENT_COLOR)
-    if IMAGE_URL:
-        embed.set_image(url=IMAGE_URL)
-    embed.set_thumbnail(url=get_bot_dp(bot, guild))
-    embed.set_footer(
-        text=f"Use {prefix}help (command) for details on a specific command • {BOT_CREDIT}"
-    )
-    return embed
+            self.add_item(discord.ui.Container(*children, accent_color=ACCENT_COLOR))
 
 
 class HelpCog(commands.Cog):
@@ -364,31 +366,27 @@ class HelpCog(commands.Cog):
         prefix = (
             ctx.prefix
             if isinstance(ctx.prefix, str) and ctx.prefix
-            else get_current_prefix(self.bot, ctx.guild)
+            else await get_current_prefix(self.bot, ctx.guild)
         )
 
         if query:
-            target_cmd = self.bot.get_command(query.strip())
-            if target_cmd and not target_cmd.hidden:
-                embed = build_command_detail_embed(self.bot, ctx.guild, target_cmd, prefix)
+            cmd = self.bot.get_command(query.strip())
+            if cmd and not cmd.hidden:
+                embed = discord.Embed(
+                    title=f"Command: {prefix}{cmd.qualified_name}",
+                    description=get_command_description(cmd),
+                    color=ACCENT_COLOR,
+                )
+                embed.add_field(name="Usage", value=f"`{prefix}{cmd.qualified_name} {cmd.signature}`", inline=False)
+                embed.set_footer(text=f"Requested by {ctx.author.display_name} • {BOT_CREDIT}")
                 return await ctx.send(embed=embed)
 
         if HAS_COMPONENTS_V2:
-            view = LoveHeavenV2View(self.bot, ctx.guild, prefix)
-            message = await ctx.send(view=view)
-            view.message = message
+            view = LoveHeavenV2View(self.bot, ctx.guild, ctx.author, prefix)
+            view.message = await ctx.send(view=view)
         else:
-            desc = get_home_body_text(self.bot, prefix)
-            embed = discord.Embed(description=desc, color=ACCENT_COLOR)
-            if IMAGE_URL:
-                embed.set_image(url=IMAGE_URL)
-            embed.set_thumbnail(url=get_bot_dp(self.bot, ctx.guild))
-            embed.set_footer(
-                text=f"Use {prefix}help (command) for details on a specific command • {BOT_CREDIT}"
-            )
-            view = FallbackHelpView(self.bot, ctx.guild, prefix)
-            message = await ctx.send(embed=embed, view=view)
-            view.message = message
+            embed = discord.Embed(description=get_home_body_text(self.bot, prefix), color=ACCENT_COLOR)
+            await ctx.send(embed=embed)
 
 
 async def setup(bot):
