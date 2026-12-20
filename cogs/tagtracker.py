@@ -6,20 +6,23 @@ import unicodedata
 import discord
 from discord.ext import commands
 
-DEFAULT_AVATAR = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500&auto=format&fit=crop&q=60"
 SERVER_TAG = "ᥨℴꪜℯ"
-ITEMS_PER_PAGE = 10
+AUTO_CHANNEL_ID = 1562820194236366868
+WHITE_COLOR = 0xFFFFFF
 
-TAG_ADDED_MESSAGE = "Thank you for using our server tag."
-TAG_REMOVED_MESSAGE = "Oh no! You removed our server tag."
+TAG_ADDED_MESSAGE = (
+    "»— ﹒ᥨℴꪜℯ﹒✧\n\n"
+    "Aww, look who just wore our heart on their sleeve! ♡\n"
+    "Thank you for repping ᥨℴꪜℯ—you officially made Love Heaven feel a little warmer today.\n\n"
+    "{user} • Welcome closer to the fam, grab a vibe, and stay awhile. ✨"
+)
 
-
-def create_embed(guild, title="", description="", color=0x2B2D31):
-    thumbnail_url = guild.icon.url if guild and guild.icon else DEFAULT_AVATAR
-    embed = discord.Embed(title=title, description=description, color=color)
-    embed.set_thumbnail(url=thumbnail_url)
-    embed.set_footer(text="Moonlight Heaven • Developed By Zeus")
-    return embed
+TAG_REMOVED_MESSAGE = (
+    "»— ﹒ᥨℴꪜℯ﹒✧\n\n"
+    "Looks like ᥨℴꪜℯ slipped off for a bit… no hard feelings at all. ♡\n"
+    "Whenever you feel like coming back to the tag, the doors of Love Heaven are always open for you.\n\n"
+    "{user} • Take care, and keep shining. 🌙"
+)
 
 
 def _norm(text: str | None) -> str:
@@ -49,91 +52,25 @@ def has_current_tag(member: discord.Member, guild: discord.Guild, tag: str) -> b
     return False
 
 
-class TagListView(discord.ui.View):
-    def __init__(
-        self,
-        guild: discord.Guild,
-        entries: list[tuple[int, str]],
-        author_id: int,
-        per_page: int = ITEMS_PER_PAGE,
-    ):
-        super().__init__(timeout=120)
-        self.guild = guild
-        self.entries = entries
-        self.author_id = author_id
-        self.per_page = per_page
-        self.page = 0
-        self.total_pages = max(1, (len(entries) - 1) // per_page + 1)
-        self.message: discord.Message | None = None
-        self._update_buttons()
+def build_tag_embed(member: discord.Member, added: bool) -> discord.Embed:
+    template = TAG_ADDED_MESSAGE if added else TAG_REMOVED_MESSAGE
+    description = template.format(user=member.mention)
 
-    def _update_buttons(self):
-        self.prev_button.disabled = self.page == 0
-        self.next_button.disabled = self.page >= self.total_pages - 1
-
-    def build_embed(self) -> discord.Embed:
-        start = self.page * self.per_page
-        end = start + self.per_page
-        chunk = self.entries[start:end]
-
-        lines = []
-        for idx, (uid, updated_at) in enumerate(chunk, start=start + 1):
-            member = self.guild.get_member(uid)
-            label = member.mention if member else f"<@{uid}>"
-            lines.append(f"`{idx}.` {label} (`{uid}`) • `{updated_at}`")
-
-        description = (
-            f"Tag: **{SERVER_TAG}** | Active: **{len(self.entries)}** member(s)\n\n"
-            + "\n".join(lines)
-        )
-        return create_embed(
-            self.guild,
-            title=f"🏷️ Live Tag List (Page {self.page + 1}/{self.total_pages})",
-            description=description[:4000],
-            color=discord.Color.purple(),
-        )
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.author_id:
-            await interaction.response.send_message(
-                "Sirf wahi banda buttons use kar sakta hai jisne command chalayi thi.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
-    async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.page > 0:
-            self.page -= 1
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
-    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if self.page < self.total_pages - 1:
-            self.page += 1
-        self._update_buttons()
-        await interaction.response.edit_message(embed=self.build_embed(), view=self)
-
-    async def on_timeout(self):
-        for item in self.children:
-            item.disabled = True
-        if self.message:
-            try:
-                await self.message.edit(view=self)
-            except discord.HTTPException:
-                pass
+    embed = discord.Embed(description=description, color=WHITE_COLOR)
+    avatar_url = member.display_avatar.url if member.display_avatar else None
+    if avatar_url:
+        embed.set_thumbnail(url=avatar_url)
+    embed.set_footer(text="Moonlight Heaven • Developed By Zeus")
+    return embed
 
 
-class TagTracker(commands.Cog):
-    def __init__(self, bot):
+class TagTracker(commands.Cog, hidden=True):
+    def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.tag = SERVER_TAG
+        self.channel_id = AUTO_CHANNEL_ID
         self.store_file = Path(__file__).with_name("tagged_users.json")
-        self.config_file = Path(__file__).with_name("tagtracker_config.json")
         self.store = self._load_json(self.store_file)
-        self.config = self._load_json(self.config_file)
         self._ready_synced = False
 
     def _load_json(self, path: Path) -> dict:
@@ -159,35 +96,25 @@ class TagTracker(commands.Cog):
     def _guild_map(self, guild_id: int) -> dict:
         return self.store.setdefault(str(guild_id), {})
 
-    def _get_log_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        cfg = self.config.get(str(guild.id), {})
-        channel_id = cfg.get("channel_id")
-        if not channel_id:
-            return None
-        ch = guild.get_channel(int(channel_id))
-        return ch if isinstance(ch, discord.TextChannel) else None
+    async def _get_auto_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
+        channel = guild.get_channel(self.channel_id)
+        if isinstance(channel, discord.TextChannel):
+            return channel
+        try:
+            fetched = await self.bot.fetch_channel(self.channel_id)
+            if isinstance(fetched, discord.TextChannel) and fetched.guild.id == guild.id:
+                return fetched
+        except discord.HTTPException:
+            pass
+        return None
 
     async def _send_tag_alert(self, member: discord.Member, added: bool):
-        channel = self._get_log_channel(member.guild)
+        channel = await self._get_auto_channel(member.guild)
         if channel is None:
             return
-
-        message_text = TAG_ADDED_MESSAGE if added else TAG_REMOVED_MESSAGE
-        title = "🏷️ Server Tag Added" if added else "🏷️ Server Tag Removed"
-        color = discord.Color.green() if added else discord.Color.red()
-
-        embed = create_embed(
-            member.guild,
-            title=title,
-            description=(
-                f"{member.mention} — **{message_text}**\n"
-                f"**Channel:** {channel.mention}\n"
-                f"**Tag:** `{self.tag}`"
-            ),
-            color=color,
-        )
+        embed = build_tag_embed(member, added=added)
         try:
-            await channel.send(content=f"{channel.mention} {member.mention}", embed=embed)
+            await channel.send(embed=embed)
         except discord.HTTPException as e:
             print(f"[TagTracker] Alert send error: {e}")
 
@@ -266,94 +193,24 @@ class TagTracker(commands.Cog):
         if changed:
             self._save_json(self.store_file, self.store)
 
-    @commands.command(
-        name="settagchannel",
-        help="Sets current channel for automatic tag add/remove alerts.\nExample: @NCSsettagchannel",
-    )
-    @commands.has_permissions(administrator=True)
-    async def settagchannel_command(self, ctx: commands.Context):
-        guild_cfg = self.config.setdefault(str(ctx.guild.id), {})
-        guild_cfg["channel_id"] = ctx.channel.id
-        self._save_json(self.config_file, self.config)
-
-        await ctx.send(
-            embed=create_embed(
-                ctx.guild,
-                title="✅ Tag Alert Channel Set",
-                description=(
-                    f"Automatic tag alerts ab {ctx.channel.mention} mein aayenge.\n"
-                    f"**Add:** `{TAG_ADDED_MESSAGE}`\n"
-                    f"**Remove:** `{TAG_REMOVED_MESSAGE}`"
-                ),
-                color=discord.Color.green(),
-            )
-        )
-
-    @commands.command(name="tagreset", help="Clears saved tag records for this server.")
-    @commands.has_permissions(administrator=True)
-    async def tagreset_command(self, ctx: commands.Context):
-        self.store[str(ctx.guild.id)] = {}
-        self._save_json(self.store_file, self.store)
-        await ctx.send(
-            embed=create_embed(
-                ctx.guild,
-                title="🗑️ Tag Store Reset",
-                description=f"Purane tag records clear kar diye gaye hain ({ctx.channel.mention}).",
-                color=discord.Color.green(),
-            )
-        )
-
-    @commands.command(name="tagsync", help="Re-syncs current active server tag holders.")
-    @commands.has_permissions(manage_guild=True)
-    async def tagsync_command(self, ctx: commands.Context):
-        await self._sync_guild(ctx.guild, notify=False)
-        count = len(self._guild_map(ctx.guild.id))
-        await ctx.send(
-            embed=create_embed(
-                ctx.guild,
-                title="🔄 Tag Sync Complete",
-                description=f"Channel: {ctx.channel.mention}\nStrict active **{self.tag}** tag members: **{count}**.",
-                color=discord.Color.green(),
-            )
-        )
-
-    @commands.command(name="tagcount", help="Shows live count of members currently wearing the server tag.")
+    @commands.command(name="tagcount", hidden=True)
     async def tagcount_command(self, ctx: commands.Context):
         await self._sync_guild(ctx.guild, notify=False)
         gmap = self._guild_map(ctx.guild.id)
-        embed = create_embed(
-            ctx.guild,
-            title="🏷️ Server Tag Count (Strict)",
+
+        embed = discord.Embed(
             description=(
-                f"**Channel:** {ctx.channel.mention}\n"
                 f"**Tag:** {self.tag}\n"
                 f"**Active Members with tag:** {len(gmap)}\n"
                 f"**Total Members (cached):** {sum(1 for m in ctx.guild.members if not m.bot)}"
             ),
-            color=discord.Color.purple(),
+            color=WHITE_COLOR,
         )
+        if ctx.guild.icon:
+            embed.set_thumbnail(url=ctx.guild.icon.url)
+        embed.set_footer(text="Moonlight Heaven • Developed By Zeus")
         await ctx.send(embed=embed)
 
-    @commands.command(name="taglist", help="Lists members currently wearing the server tag with Prev/Next buttons.")
-    async def taglist_command(self, ctx: commands.Context):
-        await self._sync_guild(ctx.guild, notify=False)
-        gmap = self._guild_map(ctx.guild.id)
-        entries = [(int(uid), ts) for uid, ts in gmap.items()]
 
-        if not entries:
-            return await ctx.send(
-                embed=create_embed(
-                    ctx.guild,
-                    title="🏷️ Live Tag List",
-                    description=f"Channel: {ctx.channel.mention}\nAbhi kisi member ke paas **{self.tag}** tag match nahi hua.",
-                    color=discord.Color.orange(),
-                )
-            )
-
-        view = TagListView(ctx.guild, entries, ctx.author.id)
-        msg = await ctx.send(embed=view.build_embed(), view=view)
-        view.message = msg
-
-
-async def setup(bot):
+async def setup(bot: commands.Bot):
     await bot.add_cog(TagTracker(bot))
