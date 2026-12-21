@@ -1,9 +1,11 @@
-import discord
-from discord.ext import commands
+import datetime
 import json
 import os
+import discord
+from discord.ext import commands
 
 DEFAULT_WELCOME2_CHANNEL_ID = 1560207671942971482
+WHITE_COLOR = 0xFFFFFF
 
 BANNER_IMAGE_URL = (
     "https://cdn.discordapp.com/attachments/1532422031650455655/"
@@ -14,6 +16,14 @@ BANNER_IMAGE_URL = (
 LAWZ_URL = "https://discord.com/channels/1531581818468569200/1561804737420992542"
 HEX_URL = "https://discord.com/channels/1531581818468569200/1533508556316217544"
 INTRO_URL = "https://discord.com/channels/1531581818468569200/1533508168016072885"
+
+
+def _ordinal(n: int) -> str:
+    if 11 <= (n % 100) <= 13:
+        suffix = "th"
+    else:
+        suffix = {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suffix}"
 
 
 class Welcome2(commands.Cog):
@@ -75,28 +85,33 @@ class Welcome2(commands.Cog):
         hex_url = config_data.get("hex_url", HEX_URL)
         intro_url = config_data.get("intro_url", INTRO_URL)
 
-        content = f"**Welcome to Love Heaven 🌸✨** {member.mention}"
+        content = f"Welcome, {member.mention} 🥀..!!"
 
         description = (
-            f"🌺 **Check these out !**\n"
-            f"💕 [**Lawz**]({lawz_url}) . [**Hex**]({hex_url})\n"
-            f"▷◁ [**Intro**]({intro_url})\n"
-            f"🍃 **Enjoy Ur Stay With Us** 🦋"
+            "**Welcome To Love Heaven**\n"
+            f"• [**Lawz**]({lawz_url}) | • [**Hex**]({hex_url})\n"
+            f"• [**Intro**]({intro_url})\n"
+            "• Hope you enjoy & stay 🪽"
         )
 
         embed = discord.Embed(
             description=description,
-            color=discord.Color.from_rgb(245, 215, 225),
+            color=WHITE_COLOR,
         )
 
+        guild_icon = member.guild.icon.url if member.guild and member.guild.icon else None
+        embed.set_author(name="LOVE HEAVEN ♡", icon_url=guild_icon)
+
         avatar_url = member.display_avatar.url if member.display_avatar else None
-        embed.set_author(name=member.name, icon_url=avatar_url)
+        if avatar_url:
+            embed.set_thumbnail(url=avatar_url)
 
         if image_url:
             embed.set_image(url=image_url)
 
         member_count = member.guild.member_count or 0
-        embed.set_footer(text=f"We've Got {member_count} Members!")
+        now_str = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M")
+        embed.set_footer(text=f"You are our {_ordinal(member_count)} member | Today at {now_str}")
 
         return content, embed
 
@@ -121,7 +136,11 @@ class Welcome2(commands.Cog):
         content, embed = self.build_welcome_payload(member, data)
 
         try:
-            await channel.send(content=content, embed=embed)
+            await channel.send(
+                content=content,
+                embed=embed,
+                allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            )
         except Exception as e:
             print(f"Error sending welcome 2 message: {e}")
 
@@ -154,7 +173,11 @@ class Welcome2(commands.Cog):
         content, embed = self.build_welcome_payload(ctx.author, data)
 
         try:
-            await channel.send(content=content, embed=embed)
+            await channel.send(
+                content=content,
+                embed=embed,
+                allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            )
             await ctx.send(f"✅ Test welcome 2 message sent to {channel.mention}!")
         except Exception as e:
             await ctx.send(f"❌ Error sending test message: {e}")
