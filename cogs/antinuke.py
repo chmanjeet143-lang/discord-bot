@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 from pathlib import Path
@@ -8,7 +9,6 @@ from discord.ext import commands
 ACCENT_COLOR = 0xFFFFFF
 
 # Yahan @douknowluci ki Discord User ID daal do (recommended).
-# Agar ID nahi dali to username fallback check hoga.
 ALLOWED_USER_IDS: set[int] = set()
 ALLOWED_USERNAMES: set[str] = {"douknowluci"}
 
@@ -38,12 +38,52 @@ DEFAULT_PUNISHMENTS = {
 
 
 class AntiNuke(commands.Cog):
-    """Anti-Nuke module restricted to @douknowluci."""
+    """Strict Anti-Nuke: blocks even self-bot bans/kicks for non-operators."""
 
     def __init__(self, bot: commands.Bot):
         self.bot = bot
         self.config_file = Path(__file__).with_name("antinuke_config.json")
         self.config: dict = self._load_config()
+        self._internal_bypass: set[tuple[int, int]] = set()
+        self._orig_guild_ban = discord.Guild.ban
+        self._orig_guild_kick = discord.Guild.kick
+        self._install_guild_guards()
+
+    def cog_unload(self):
+        discord.Guild.ban = self._orig_guild_ban
+        discord.Guild.kick = self._orig_guild_kick
+
+    def _install_guild_guards(self):
+        cog = self
+        orig_ban = self._orig_guild_ban
+        orig_kick = self._orig_guild_kick
+
+        @functools.wraps(orig_ban)
+        async def guarded_ban(guild: discord.Guild, user: discord.abc.Snowflake, *args, **kwargs):
+            key = (guild.id, user.id)
+            if key in cog._internal_bypass:
+                return await orig_ban(guild, user, *args, **kwargs)
+
+            cfg = cog._guild_cfg(guild.id)
+            if cfg.get("enabled", False):
+                # Self-bot se kisi bhi member ko ban karna strictly blocked
+                return None
+            return await orig_ban(guild, user, *args, **kwargs)
+
+        @functools.wraps(orig_kick)
+        async def guarded_kick(guild: discord.Guild, user: discord.abc.Snowflake, *args, **kwargs):
+            key = (guild.id, user.id)
+            if key in cog._internal_bypass:
+                return await orig_kick(guild, user, *args, **kwargs)
+
+            cfg = cog._guild_cfg(guild.id)
+            if cfg.get("enabled", False):
+                # Self-bot se kisi bhi member ko kick karna strictly blocked
+                return None
+            return await orig_kick(guild, user, *args, **kwargs)
+
+        discord.Guild.ban = guarded_ban
+        discord.Guild.kick = guarded_kick
 
     def _load_config(self) -> dict:
         if not self.config_file.exists():
@@ -81,19 +121,13 @@ class AntiNuke(commands.Cog):
         return user_id == bot_id or user_id == guild.owner_id
 
     def _is_authorized_operator(self, guild: discord.Guild, user: discord.abc.User) -> bool:
-        if self._is_owner_or_self(guild, user.id):
+        if user.id == guild.owner_id:
             return True
         if ALLOWED_USER_IDS and user.id in ALLOWED_USER_IDS:
             return True
         uname = (getattr(user, "name", "") or "").lower()
         gname = (getattr(user, "global_name", "") or "").lower()
         return uname in ALLOWED_USERNAMES or gname in ALLOWED_USERNAMES
-
-    def _is_whitelisted(self, guild: discord.Guild, user_id: int) -> bool:
-        if self._is_owner_or_self(guild, user_id):
-            return True
-        cfg = self._guild_cfg(guild.id)
-        return user_id in set(cfg.get("whitelist", []))
 
     async def _strip_all_roles(self, guild: discord.Guild, user_id: int, reason: str):
         if self._is_owner_or_self(guild, user_id):
@@ -119,7 +153,7 @@ class AntiNuke(commands.Cog):
 
     async def _find_bot_adder(self, guild: discord.Guild, bot_id: int) -> int | None:
         try:
-            async for entry in guild.audit_logs(limit=20, action=discord.AuditLogAction.bot_add):
+            async for entry in guild.audit_logs(limit=25, action=discord.AuditLogAction.bot_add):
                 if entry.target and entry.target.id == bot_id and entry.user:
                     return entry.user.id
         except (discord.Forbidden, discord.HTTPException):
@@ -127,33 +161,51 @@ class AntiNuke(commands.Cog):
         return None
 
     async def _apply_punishment(self, guild: discord.Guild, actor_id: int, action_key: str, reason: str):
+        if self._is_owner_or_self(guild, actor_id):
+            return
         cfg = self._guild_cfg(guild.id)
         if not cfg.get("enabled", False):
-            return
-        if self._is_whitelisted(guild, actor_id):
             return
 
         punishment = cfg["punishments"].get(action_key, "clearrole")
         target = discord.Object(id=actor_id)
+        key = (guild.id, actor_id)
 
         try:
             if punishment == "ban":
-                await guild.ban(target, reason=f"Anti-Nuke: {reason}")
+                self._internal_bypass.add(key)
+                try:
+                    await self._orig_guild_ban(guild, target, reason=f"Anti-Nuke: {reason}")
+                finally:
+                    self._internal_bypass.discard(key)
             elif punishment == "kick":
-                await guild.kick(target, reason=f"Anti-Nuke: {reason}")
+                self._internal_bypass.add(key)
+                try:
+                    await self._orig_guild_kick(guild, target, reason=f"Anti-Nuke: {reason}")
+                finally:
+                    self._internal_bypass.discard(key)
             else:
                 await self._strip_all_roles(guild, actor_id, reason)
         except (discord.Forbidden, discord.HTTPException):
-            if punishment != "clearrole":
-                await self._strip_all_roles(guild, actor_id, f"{reason} (fallback)")
+            await self._strip_all_roles(guild, actor_id, f"{reason} (fallback)")
 
     async def _handle_rogue_actor(self, guild: discord.Guild, actor_id: int, action_key: str, reason: str):
-        if self._is_owner_or_self(guild, actor_id):
-            return
-
         cfg = self._guild_cfg(guild.id)
         if not cfg.get("enabled", False):
             return
+        if actor_id == guild.owner_id:
+            return
+
+        bot_id = self.bot.user.id if self.bot.user else 0
+
+        # Agar audit log mein khud apna bot dikh raha hai (jaise ban/kick attempt ke baad),
+        # to recent audit log se asli human/bot actor nikaalo
+        if actor_id == bot_id:
+            real_actor_id = await self._find_recent_actor(guild, action_key)
+            if real_actor_id and real_actor_id != bot_id and real_actor_id != guild.owner_id:
+                actor_id = real_actor_id
+            else:
+                return
 
         member = guild.get_member(actor_id)
         if not member:
@@ -162,14 +214,15 @@ class AntiNuke(commands.Cog):
             except (discord.NotFound, discord.HTTPException):
                 member = None
 
-        # Agar koi dusra bot ban/nuke kare:
-        # 1) Us bot ko kick karo
-        # 2) Jis user ne us bot ko add kiya tha, uske saare roles hata do
-        if member and member.bot:
+        if member and member.bot and member.id != bot_id:
+            key = (guild.id, member.id)
+            self._internal_bypass.add(key)
             try:
-                await guild.kick(member, reason=f"Anti-Nuke: Rogue bot ({reason})")
+                await self._orig_guild_kick(guild, member, reason=f"Anti-Nuke: Rogue bot ({reason})")
             except (discord.Forbidden, discord.HTTPException):
                 pass
+            finally:
+                self._internal_bypass.discard(key)
 
             adder_id = await self._find_bot_adder(guild, member.id)
             if adder_id and not self._is_owner_or_self(guild, adder_id):
@@ -178,7 +231,50 @@ class AntiNuke(commands.Cog):
 
         await self._apply_punishment(guild, actor_id, action_key, reason)
 
+    async def _find_recent_actor(self, guild: discord.Guild, action_key: str) -> int | None:
+        action_map = {
+            "ban_members": discord.AuditLogAction.ban,
+            "kick_members": discord.AuditLogAction.kick,
+            "create_roles": discord.AuditLogAction.role_create,
+            "delete_roles": discord.AuditLogAction.role_delete,
+            "create_channels": discord.AuditLogAction.channel_create,
+            "delete_channels": discord.AuditLogAction.channel_delete,
+            "add_bots": discord.AuditLogAction.bot_add,
+            "webhooks": discord.AuditLogAction.webhook_create,
+        }
+        audit_action = action_map.get(action_key)
+        if not audit_action:
+            return None
+        bot_id = self.bot.user.id if self.bot.user else 0
+        try:
+            async for entry in guild.audit_logs(limit=10, action=audit_action):
+                if entry.user and entry.user.id not in (bot_id, guild.owner_id):
+                    return entry.user.id
+        except (discord.Forbidden, discord.HTTPException):
+            pass
+        return None
+
     # ---------------- Listeners ----------------
+
+    @commands.Cog.listener()
+    async def on_mod_ban(self, guild: discord.Guild, moderator: discord.Member, target: discord.abc.User):
+        cfg = self._guild_cfg(guild.id)
+        if not cfg.get("enabled", False):
+            return
+        if moderator.id == guild.owner_id:
+            return
+        await self._strip_all_roles(guild, moderator.id, f"Attempted ban via bot on {target.id}")
+        await self._apply_punishment(guild, moderator.id, "ban_members", f"Attempted ban on {target.id}")
+
+    @commands.Cog.listener()
+    async def on_mod_kick(self, guild: discord.Guild, moderator: discord.Member, target: discord.abc.User):
+        cfg = self._guild_cfg(guild.id)
+        if not cfg.get("enabled", False):
+            return
+        if moderator.id == guild.owner_id:
+            return
+        await self._strip_all_roles(guild, moderator.id, f"Attempted kick via bot on {target.id}")
+        await self._apply_punishment(guild, moderator.id, "kick_members", f"Attempted kick on {target.id}")
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
@@ -188,21 +284,20 @@ class AntiNuke(commands.Cog):
         bot_id = self.bot.user.id if self.bot.user else 0
         if member.id == bot_id:
             return
-
         cfg = self._guild_cfg(guild.id)
         if not cfg.get("enabled", False):
             return
 
         adder_id = None
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.bot_add):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.bot_add):
                 if entry.target and entry.target.id == member.id and entry.user:
                     adder_id = entry.user.id
                     break
         except (discord.Forbidden, discord.HTTPException):
             return
 
-        if adder_id and not self._is_owner_or_self(guild, adder_id):
+        if adder_id and adder_id != guild.owner_id:
             await self._handle_rogue_actor(guild, adder_id, "add_bots", "Unauthorized bot added")
 
     @commands.Cog.listener()
@@ -211,7 +306,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.ban):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.ban):
                 if entry.user and entry.target and entry.target.id == user.id:
                     await self._handle_rogue_actor(guild, entry.user.id, "ban_members", "Member ban")
                     break
@@ -225,7 +320,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.kick):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.kick):
                 if entry.user and entry.target and entry.target.id == member.id:
                     await self._handle_rogue_actor(guild, entry.user.id, "kick_members", "Member kick")
                     break
@@ -239,7 +334,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.role_create):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.role_create):
                 if entry.user:
                     await self._handle_rogue_actor(guild, entry.user.id, "create_roles", "Role create")
                     break
@@ -253,7 +348,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.role_delete):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.role_delete):
                 if entry.user:
                     await self._handle_rogue_actor(guild, entry.user.id, "delete_roles", "Role delete")
                     break
@@ -267,7 +362,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.channel_create):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.channel_create):
                 if entry.user:
                     await self._handle_rogue_actor(guild, entry.user.id, "create_channels", "Channel create")
                     break
@@ -281,7 +376,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.channel_delete):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.channel_delete):
                 if entry.user:
                     await self._handle_rogue_actor(guild, entry.user.id, "delete_channels", "Channel delete")
                     break
@@ -295,7 +390,7 @@ class AntiNuke(commands.Cog):
         if not cfg.get("enabled", False):
             return
         try:
-            async for entry in guild.audit_logs(limit=5, action=discord.AuditLogAction.webhook_create):
+            async for entry in guild.audit_logs(limit=10, action=discord.AuditLogAction.webhook_create):
                 if entry.user:
                     await self._handle_rogue_actor(guild, entry.user.id, "webhooks", "Webhook create")
                     break
@@ -307,7 +402,7 @@ class AntiNuke(commands.Cog):
     async def _check_slash_operator(self, interaction: discord.Interaction) -> bool:
         if not interaction.guild or not self._is_authorized_operator(interaction.guild, interaction.user):
             await interaction.response.send_message(
-                "Sirf `@douknowluci` hi is command ko use kar sakta hai.",
+                "Only `@douknowluci` can use this command.",
                 ephemeral=True,
             )
             return False
@@ -315,7 +410,7 @@ class AntiNuke(commands.Cog):
 
     async def _check_prefix_operator(self, ctx: commands.Context) -> bool:
         if not ctx.guild or not self._is_authorized_operator(ctx.guild, ctx.author):
-            await ctx.send("Sirf `@douknowluci` hi is command ko use kar sakta hai.")
+            await ctx.send("Only `@douknowluci` can use this command.")
             return False
         return True
 
@@ -374,7 +469,7 @@ class AntiNuke(commands.Cog):
         cfg["enabled"] = enabled
         self._save_config()
         await interaction.response.send_message(
-            f"Anti-Nuke ab `{'enabled' if enabled else 'disabled'}` hai.",
+            f"Anti-Nuke is now `{'enabled' if enabled else 'disabled'}`.",
             ephemeral=True,
         )
 
@@ -386,15 +481,15 @@ class AntiNuke(commands.Cog):
         wl = set(cfg.get("whitelist", []))
         if remove:
             wl.discard(user.id)
-            msg = f"{user.mention} whitelist se hata diya gaya."
+            msg = f"Removed {user.mention} from whitelist."
         else:
             wl.add(user.id)
-            msg = f"{user.mention} whitelist mein add kar diya gaya."
+            msg = f"Added {user.mention} to whitelist."
         cfg["whitelist"] = sorted(wl)
         self._save_config()
         await interaction.response.send_message(msg, ephemeral=True)
 
-    # ---------------- Prefix Commands (so AntiNuke shows in Help) ----------------
+    # ---------------- Prefix Commands ----------------
 
     @commands.command(name="setpunishment", help="Set punishment: ban, kick, or clearrole.")
     async def setpunishment_cmd(self, ctx: commands.Context, action: str, punishment_type: str):
@@ -449,7 +544,7 @@ class AntiNuke(commands.Cog):
         cfg = self._guild_cfg(ctx.guild.id)
         cfg["enabled"] = enabled
         self._save_config()
-        await ctx.send(f"Anti-Nuke ab `{'enabled' if enabled else 'disabled'}` hai.")
+        await ctx.send(f"Anti-Nuke is now `{'enabled' if enabled else 'disabled'}`.")
 
     @commands.command(name="antinukewhitelist", help="Add or remove a user from anti-nuke whitelist.")
     async def antinukewhitelist_cmd(self, ctx: commands.Context, user: discord.Member, action: str = "add"):
@@ -459,10 +554,10 @@ class AntiNuke(commands.Cog):
         wl = set(cfg.get("whitelist", []))
         if action.lower().strip() in ("remove", "rm", "del", "delete"):
             wl.discard(user.id)
-            msg = f"{user.mention} whitelist se hata diya gaya."
+            msg = f"Removed {user.mention} from whitelist."
         else:
             wl.add(user.id)
-            msg = f"{user.mention} whitelist mein add kar diya gaya."
+            msg = f"Added {user.mention} to whitelist."
         cfg["whitelist"] = sorted(wl)
         self._save_config()
         await ctx.send(msg)
