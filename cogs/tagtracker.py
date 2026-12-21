@@ -11,17 +11,23 @@ AUTO_CHANNEL_ID = 1562820194236366868
 WHITE_COLOR = 0xFFFFFF
 
 TAG_ADDED_MESSAGE = (
-    "»— ﹒ᥨℴꪜℯ﹒✧\n\n"
-    "Aww, look who just wore our heart on their sleeve! ♡\n"
-    "Thank you for repping ᥨℴꪜℯ—you officially made Love Heaven feel a little warmer today.\n\n"
-    "{user} • Welcome closer to the fam, grab a vibe, and stay awhile. ✨"
+    "╭・┈┈・﹒✧﹒・┈┈・╮\n"
+    "  **Tag Equipped!**\n"
+    "╰・┈┈・﹒✧﹒・┈┈・╯\n\n"
+    "Thank you so much, {user}, for using our server tag! ♡\n"
+    "We're honestly so happy to see you proudly repping us next to your name. "
+    "People like you are the exact reason this server feels so warm, active, and like home. "
+    "Thanks for the love and support—keep shining and enjoy the cozy vibes! ✨"
 )
 
 TAG_REMOVED_MESSAGE = (
-    "»— ﹒ᥨℴꪜℯ﹒✧\n\n"
-    "Looks like ᥨℴꪜℯ slipped off for a bit… no hard feelings at all. ♡\n"
-    "Whenever you feel like coming back to the tag, the doors of Love Heaven are always open for you.\n\n"
-    "{user} • Take care, and keep shining. 🌙"
+    "╭・┈┈・﹒☁️﹒・┈┈・╮\n"
+    "  **Tag Removed!**\n"
+    "╰・┈┈・﹒☁️﹒・┈┈・╯\n\n"
+    "Oh no, {user} just removed our server tag!\n"
+    "We’re definitely going to miss seeing it next to your name—it feels a little quieter without it. "
+    "Still, no hard feelings and nothing but love from our side! "
+    "Whenever you feel like using our server tag again, our doors will always be wide open for you. ♡"
 )
 
 
@@ -49,11 +55,15 @@ def has_current_tag(member: discord.Member, guild: discord.Guild, tag: str) -> b
     return False
 
 
-def build_tag_embed(member: discord.Member, added: bool) -> discord.Embed:
+def build_tag_embed(member: discord.abc.User, added: bool) -> discord.Embed:
     template = TAG_ADDED_MESSAGE if added else TAG_REMOVED_MESSAGE
-    embed = discord.Embed(description=template.format(user=member.mention), color=WHITE_COLOR)
-    if member.display_avatar:
-        embed.set_thumbnail(url=member.display_avatar.url)
+    mention = getattr(member, "mention", f"<@{member.id}>")
+    description = template.format(user=mention)
+
+    embed = discord.Embed(description=description, color=WHITE_COLOR)
+    avatar = getattr(member, "display_avatar", None)
+    if avatar:
+        embed.set_thumbnail(url=avatar.url)
     embed.set_footer(text="Moonlight Heaven • Developed By Zeus")
     return embed
 
@@ -102,12 +112,15 @@ class TagTracker(commands.Cog):
             pass
         return None
 
-    async def _send_tag_alert(self, member: discord.Member, added: bool):
-        channel = await self._get_auto_channel(member.guild)
+    async def _send_tag_alert(self, member: discord.abc.User, guild: discord.Guild, added: bool):
+        channel = await self._get_auto_channel(guild)
         if channel is None:
             return
         try:
-            await channel.send(embed=build_tag_embed(member, added=added))
+            await channel.send(
+                embed=build_tag_embed(member, added=added),
+                allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+            )
         except discord.HTTPException as e:
             print(f"[TagTracker] Alert send error: {e}")
 
@@ -121,14 +134,14 @@ class TagTracker(commands.Cog):
             if uid not in gmap:
                 gmap[uid] = datetime.datetime.now(datetime.timezone.utc).strftime("%d %b %H:%M")
                 if notify:
-                    await self._send_tag_alert(member, added=True)
+                    await self._send_tag_alert(member, guild, added=True)
                 return True
             return False
 
         if uid in gmap:
             del gmap[uid]
             if notify:
-                await self._send_tag_alert(member, added=False)
+                await self._send_tag_alert(member, guild, added=False)
             return True
         return False
 
@@ -169,7 +182,7 @@ class TagTracker(commands.Cog):
         if uid in gmap:
             del gmap[uid]
             self._save_store()
-            await self._send_tag_alert(member, added=False)
+            await self._send_tag_alert(member, member.guild, added=False)
 
     @commands.Cog.listener()
     async def on_member_update(self, before: discord.Member, after: discord.Member):
