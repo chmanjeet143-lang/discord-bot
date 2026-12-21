@@ -1,19 +1,24 @@
 import inspect
-import math
 import discord
 from discord.ext import commands
 
-IMAGE_URL = (
-    "https://cdn.discordapp.com/attachments/1532422031650455655/"
-    "1573473889915502682/IMG_3099.png"
-    "?ex=6b022341&is=6b00d1c1&hm=30f2f09afc213ed06927a0d470e0c00f59cddbe2158d58632a47cd1e3f59f422&"
-)
 DEFAULT_AVATAR = "https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=500&auto=format&fit=crop&q=60"
 VANITY_INVITE_URL = "https://discord.gg/loveheaven"
 BOT_CREDIT = "Mr Zeus"
 ACCENT_COLOR = 0x3498DB
 COMMANDS_PER_PAGE = 18
 MAX_TEXT_LEN = 3400
+
+HIDDEN_COGS = {
+    "helpcog",
+    "help",
+    "welcome1",
+    "welcome2",
+    "wlcm1",
+    "wlcm2",
+    "moonlightheaven",
+    "panel",
+}
 
 HOME_DESCRIPTION = (
     "Experience the ultimate Discord bot designed for seamless "
@@ -34,8 +39,6 @@ CATEGORY_DESCRIPTIONS = {
     "supporttickets": "Ticket creation, panel setup, and support workflow commands.",
     "tickets": "Ticket creation, panel setup, and support workflow commands.",
     "utility": "Everyday helper tools, configuration options, and quick utilities.",
-    "welcome1": "First welcome module for greeting new members when they join.",
-    "welcome2": "Secondary welcome module with custom join messages and styling.",
     "welcome": "Greeting messages and onboarding commands for new members.",
 }
 
@@ -43,31 +46,18 @@ COMMAND_DESCRIPTIONS = {
     "help": "Shows the interactive help menu or details for a specific command.",
 }
 
-EMOJI_MAP = {
-    "antinuke": "🛡️",
-    "automod": "🤖",
-    "boost": "🚀",
-    "bump": "📢",
-    "clone": "📋",
-    "giveaway": "🎉",
-    "information": "📊",
-    "jail": "⛓️",
-    "leveling": "⭐",
-    "moderation": "🛡️",
-    "supporttickets": "🎫",
-    "tickets": "🎫",
-    "utility": "⚙️",
-    "welcome1": "👋",
-    "welcome2": "✨",
-    "welcome": "💌",
-}
-
 HAS_COMPONENTS_V2 = (
     hasattr(discord.ui, "LayoutView")
     and hasattr(discord.ui, "Container")
     and hasattr(discord.ui, "Section")
-    and hasattr(discord.ui, "MediaGallery")
 )
+
+
+def is_hidden_cog(cog_name: str) -> bool:
+    name = cog_name.lower()
+    if name in HIDDEN_COGS:
+        return True
+    return any(key in name for key in ("welcome", "wlcm", "moonlightheaven", "panel", "help"))
 
 
 def get_bot_dp(bot, guild=None) -> str:
@@ -106,16 +96,8 @@ async def get_current_prefix(bot, guild=None) -> str:
     return ","
 
 
-def count_bot_commands(bot) -> int:
-    return sum(1 for cmd in bot.walk_commands() if not cmd.hidden)
-
-
 def get_active_cogs(bot) -> list[str]:
-    cogs = [
-        cog_name
-        for cog_name in bot.cogs
-        if cog_name.lower() not in ["helpcog", "help"]
-    ]
+    cogs = [cog_name for cog_name in bot.cogs if not is_hidden_cog(cog_name)]
     sorted_cogs = sorted(cogs, key=lambda name: name.lower())
     active = []
     for cog_name in sorted_cogs:
@@ -123,6 +105,23 @@ def get_active_cogs(bot) -> list[str]:
         if cog and any(not cmd.hidden for cmd in cog.get_commands()):
             active.append(cog_name)
     return active
+
+
+def count_bot_commands(bot) -> int:
+    total = 0
+    for cog_name in get_active_cogs(bot):
+        cog = bot.get_cog(cog_name)
+        if not cog:
+            continue
+        for cmd in cog.get_commands():
+            if cmd.hidden:
+                continue
+            if isinstance(cmd, commands.Group):
+                subs = [s for s in cmd.walk_commands() if not s.hidden]
+                total += len(subs) if subs else 1
+            else:
+                total += 1
+    return total
 
 
 def get_category_description(cog_name: str, display_name: str) -> str:
@@ -151,19 +150,16 @@ def build_select_options(bot, cog_page: int = 0) -> list[discord.SelectOption]:
             label="Home",
             value="__home__",
             description="Return to the main Love heaven help overview.",
-            emoji="🏠",
         )
     ]
     for cog_name in chunk:
         display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
-        emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
         cat_desc = get_category_description(cog_name, display_name)
         options.append(
             discord.SelectOption(
-                label=f"» {display_name}",
+                label=f">> {display_name}",
                 value=cog_name,
                 description=cat_desc[:100],
-                emoji=emoji,
             )
         )
     return options
@@ -174,8 +170,7 @@ def get_home_body_text(bot, prefix: str) -> str:
     cat_lines = []
     for cog_name in cogs[:25]:
         display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
-        emoji = EMOJI_MAP.get(cog_name.lower(), "🔹")
-        cat_lines.append(f"{emoji} `» {display_name}`")
+        cat_lines.append(f"`>> {display_name}`")
 
     return (
         f"## Love heaven help\n"
@@ -188,12 +183,11 @@ def get_home_body_text(bot, prefix: str) -> str:
 def build_category_pages(bot, cog_name: str) -> list[str]:
     cog = bot.get_cog(cog_name)
     display_name = "Support Tickets" if cog_name.lower() == "supporttickets" else cog_name
-    emoji = EMOJI_MAP.get(cog_name.lower(), "🛡️")
-    if not cog:
-        return [f"### {emoji} {display_name}\n❌ Category not found."]
+    if not cog or is_hidden_cog(cog_name):
+        return [f"### {display_name}\nCategory not found."]
 
     desc = get_category_description(cog_name, display_name)
-    header = f"### {emoji} {display_name}\n{desc}\n\n"
+    header = f"### {display_name}\n{desc}\n\n"
 
     sections: list[tuple[str, list[str]]] = []
     top_pills = []
@@ -288,25 +282,21 @@ if HAS_COMPONENTS_V2:
             total_pages = max(1, len(pages))
             self.page = max(0, min(self.page, total_pages - 1))
 
-            children = []
-            if self.selected_value == "__home__" and IMAGE_URL:
-                children.append(discord.ui.MediaGallery(discord.MediaGalleryItem(media=IMAGE_URL)))
-
-            children.append(
+            children = [
                 discord.ui.Section(
                     discord.ui.TextDisplay(pages[self.page]),
                     accessory=discord.ui.Thumbnail(media=get_bot_dp(self.bot, guild)),
-                )
-            )
-            children.append(discord.ui.Separator())
+                ),
+                discord.ui.Separator(),
+            ]
 
             if self.selected_value != "__home__":
                 nav_row = discord.ui.ActionRow()
-                first_btn = discord.ui.Button(label="«", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
-                prev_btn = discord.ui.Button(label="‹", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
-                del_btn = discord.ui.Button(label="🗑️", style=discord.ButtonStyle.danger)
-                next_btn = discord.ui.Button(label="›", style=discord.ButtonStyle.secondary, disabled=self.page >= total_pages - 1)
-                last_btn = discord.ui.Button(label="»", style=discord.ButtonStyle.secondary, disabled=self.page >= total_pages - 1)
+                first_btn = discord.ui.Button(label="<<", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
+                prev_btn = discord.ui.Button(label="<", style=discord.ButtonStyle.secondary, disabled=self.page == 0)
+                del_btn = discord.ui.Button(label="Delete", style=discord.ButtonStyle.danger)
+                next_btn = discord.ui.Button(label=">", style=discord.ButtonStyle.secondary, disabled=self.page >= total_pages - 1)
+                last_btn = discord.ui.Button(label=">>", style=discord.ButtonStyle.secondary, disabled=self.page >= total_pages - 1)
 
                 async def go_first(i: discord.Interaction):
                     self.page = 0
@@ -371,7 +361,7 @@ class HelpCog(commands.Cog):
 
         if query:
             cmd = self.bot.get_command(query.strip())
-            if cmd and not cmd.hidden:
+            if cmd and not cmd.hidden and not (cmd.cog and is_hidden_cog(cmd.cog.qualified_name)):
                 embed = discord.Embed(
                     title=f"Command: {prefix}{cmd.qualified_name}",
                     description=get_command_description(cmd),
