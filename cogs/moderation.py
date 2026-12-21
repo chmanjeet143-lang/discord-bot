@@ -217,7 +217,9 @@ class Moderation(commands.Cog):
     async def cog_command_error(self, ctx, error):
         if isinstance(error, commands.CheckFailure) and str(error).startswith("ADMIN_ONLY:"):
             action = str(error).split(":", 1)[1]
-            return await ctx.send(embed=simple_embed(f"Sirf **Administrator** (ya Server Owner) hi `{action}` kar sakta hai."))
+            return await ctx.send(
+                embed=simple_embed(f"Only **Administrators** (or the Server Owner) can use `{action}`.")
+            )
         if isinstance(error, commands.MissingPermissions):
             return await ctx.send(embed=simple_embed("You don't have permission to use this command."))
         if isinstance(error, commands.BotMissingPermissions):
