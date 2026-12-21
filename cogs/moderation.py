@@ -38,6 +38,13 @@ class Moderation(commands.Cog):
         self.warnings_file = Path(__file__).with_name("warnings.json")
         self.warnings = self._load_warnings()
 
+    def _is_antinuke_enabled(self, guild_id: int) -> bool:
+        cog = self.bot.get_cog("AntiNuke")
+        if not cog:
+            return False
+        cfg = getattr(cog, "config", {}).get(str(guild_id), {})
+        return bool(cfg.get("enabled", False))
+
     def _load_warnings(self):
         if not self.warnings_file.exists():
             return {}
@@ -75,7 +82,10 @@ class Moderation(commands.Cog):
         ok, err = self._can_moderate(ctx, member)
         if not ok:
             return await ctx.send(embed=simple_embed(err))
-        await member.ban(reason=f"{reason} (by {ctx.author})")
+        self.bot.dispatch("mod_ban", ctx.guild, ctx.author, member)
+        result = await member.ban(reason=f"{reason} (by {ctx.author})")
+        if result is None and self._is_antinuke_enabled(ctx.guild.id):
+            return await ctx.send(embed=simple_embed("Ban blocked by Anti-Nuke."))
         await ctx.send(embed=simple_embed(f"**Banned:** {member}\n**Reason:** {reason}"))
 
     @commands.command(name="unban", help="Unbans a user by ID.")
@@ -98,7 +108,10 @@ class Moderation(commands.Cog):
         ok, err = self._can_moderate(ctx, member)
         if not ok:
             return await ctx.send(embed=simple_embed(err))
-        await member.kick(reason=f"{reason} (by {ctx.author})")
+        self.bot.dispatch("mod_kick", ctx.guild, ctx.author, member)
+        result = await member.kick(reason=f"{reason} (by {ctx.author})")
+        if result is None and self._is_antinuke_enabled(ctx.guild.id):
+            return await ctx.send(embed=simple_embed("Kick blocked by Anti-Nuke."))
         await ctx.send(embed=simple_embed(f"**Kicked:** {member}\n**Reason:** {reason}"))
 
     @commands.command(name="mute", aliases=["timeout"], help="Timeouts a member (e.g. &mute @user 10m).")
