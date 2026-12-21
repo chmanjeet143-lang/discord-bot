@@ -32,14 +32,6 @@ def parse_time(time_str: str):
     }[unit]
 
 
-def is_admin_only(action_name: str = "action"):
-    async def predicate(ctx: commands.Context):
-        if ctx.guild and (ctx.author == ctx.guild.owner or ctx.author.guild_permissions.administrator):
-            return True
-        raise commands.CheckFailure(f"ADMIN_ONLY:{action_name}")
-    return commands.check(predicate)
-
-
 class Moderation(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -76,8 +68,8 @@ class Moderation(commands.Cog):
             return False, "Target has an equal or higher role than me."
         return True, None
 
-    @commands.command(name="ban", help="Bans a member (Admin only).")
-    @is_admin_only("ban")
+    @commands.command(name="ban", help="Bans a member.")
+    @commands.has_permissions(ban_members=True)
     @commands.bot_has_permissions(ban_members=True)
     async def ban(self, ctx, member: discord.Member, *, reason: str = "No reason provided"):
         ok, err = self._can_moderate(ctx, member)
@@ -86,8 +78,8 @@ class Moderation(commands.Cog):
         await member.ban(reason=f"{reason} (by {ctx.author})")
         await ctx.send(embed=simple_embed(f"**Banned:** {member}\n**Reason:** {reason}"))
 
-    @commands.command(name="unban", help="Unbans a user by ID (Admin only).")
-    @is_admin_only("unban")
+    @commands.command(name="unban", help="Unbans a user by ID.")
+    @commands.has_permissions(ban_members=True)
     @commands.bot_has_permissions(ban_members=True)
     async def unban(self, ctx, user_id: int, *, reason: str = "No reason provided"):
         try:
@@ -99,8 +91,8 @@ class Moderation(commands.Cog):
         except discord.Forbidden:
             await ctx.send(embed=simple_embed("Missing permissions to unban that user."))
 
-    @commands.command(name="kick", help="Kicks a member (Admin only).")
-    @is_admin_only("kick")
+    @commands.command(name="kick", help="Kicks a member.")
+    @commands.has_permissions(kick_members=True)
     @commands.bot_has_permissions(kick_members=True)
     async def kick(self, ctx, member: discord.Member, *, reason: str = "No reason provided"):
         ok, err = self._can_moderate(ctx, member)
@@ -215,11 +207,6 @@ class Moderation(commands.Cog):
         await ctx.send(embed=simple_embed(f"Unlocked {target.mention}."))
 
     async def cog_command_error(self, ctx, error):
-        if isinstance(error, commands.CheckFailure) and str(error).startswith("ADMIN_ONLY:"):
-            action = str(error).split(":", 1)[1]
-            return await ctx.send(
-                embed=simple_embed(f"Only **Administrators** (or the Server Owner) can use `{action}`.")
-            )
         if isinstance(error, commands.MissingPermissions):
             return await ctx.send(embed=simple_embed("You don't have permission to use this command."))
         if isinstance(error, commands.BotMissingPermissions):
